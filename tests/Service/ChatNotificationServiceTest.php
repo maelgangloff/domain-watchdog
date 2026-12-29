@@ -135,6 +135,10 @@ final class ChatNotificationServiceTest extends TestCase
         yield 'ntfy loopback ipv6' => ['ntfy://[::1]:8080/test?ssl=false'];
         yield 'ntfy plain http' => ['ntfy://127.0.0.1:8080/test?secureHttp=off'];
         yield 'ntfy carrier-grade nat' => ['ntfy://100.100.100.200/test'];
+        yield 'ntfy ietf protocol assignments' => ['ntfy://192.0.0.192/latest/?ssl=false'];
+        yield 'ntfy multicast' => ['ntfy://224.0.0.1/test'];
+        yield 'ntfy multicast ipv6' => ['ntfy://[ff02::1]/test'];
+        yield 'ntfy ipv4-mapped ipv6' => ['ntfy://[::ffff:127.0.0.1]/test'];
         yield 'ntfy localhost' => ['ntfy://localhost:8080/test'];
         yield 'discord loopback' => ['discord://token@127.0.0.1?webhook_id=1'];
         yield 'googlechat loopback' => ['googlechat://key:token@127.0.0.1/space'];

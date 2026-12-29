@@ -8,14 +8,24 @@ use Symfony\Component\HttpFoundation\IpUtils;
 /**
  * Resolves user-supplied hosts while preventing access to the internal network (SSRF).
  *
- * NoPrivateNetworkHttpClient must be used for HTTP requests. This class is intended for the protocols it does not
- * support, such as EPP.
+ * NoPrivateNetworkHttpClient must be used for HTTP requests, along with FORBIDDEN_SUBNETS. This class is intended for
+ * the protocols it does not support, such as EPP.
  *
  * Callers must connect to the returned IP address, not to the host name: resolving the name
  * a second time would allow the DNS answer to change after the check (DNS rebinding).
  */
 class PublicHostResolver
 {
+    /**
+     * The subnets listed by Symfony, and those it does not include although they are not public hosts.
+     */
+    public const array FORBIDDEN_SUBNETS = [
+        ...IpUtils::PRIVATE_SUBNETS,
+        '192.0.0.0/24', // RFC6890 (IETF protocol assignments, also used by some cloud metadata services)
+        '224.0.0.0/4',  // RFC5771 (Multicast)
+        'ff00::/8',     // RFC4291 (Multicast)
+    ];
+
     /**
      * @return string a public IP address of the host
      *
@@ -31,7 +41,7 @@ class PublicHostResolver
 
         foreach ($ips as $ip) {
             if (false === filter_var($ip, FILTER_VALIDATE_IP)
-                || IpUtils::checkIp($ip, IpUtils::PRIVATE_SUBNETS)) {
+                || IpUtils::checkIp($ip, self::FORBIDDEN_SUBNETS)) {
                 throw ForbiddenHostException::fromHost($host);
             }
         }

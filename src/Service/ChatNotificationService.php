@@ -61,7 +61,10 @@ readonly class ChatNotificationService
             return;
         }
 
-        $safeClient = new NoPrivateNetworkHttpClient($this->httpClient ?? HttpClient::create());
+        $safeClient = new NoPrivateNetworkHttpClient(
+            $this->httpClient ?? HttpClient::create(),
+            PublicHostResolver::FORBIDDEN_SUBNETS,
+        );
 
         $firstException = null;
 
