@@ -10,6 +10,8 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
+use Symfony\Component\Notifier\Bridge\Engagespot\EngagespotOptions;
+use Symfony\Component\Notifier\Bridge\Zulip\ZulipOptions;
 use Symfony\Component\Notifier\Exception\TransportExceptionInterface;
 use Symfony\Component\Notifier\Recipient\NoRecipient;
 use Symfony\Component\Notifier\Transport\AbstractTransportFactory;
@@ -18,6 +20,8 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 readonly class ChatNotificationService
 {
+    private const string DEFAULT_ZULIP_TOPIC = 'Domain Watchdog';
+
     public function __construct(
         private ?HttpClientInterface $httpClient = null,
         private LoggerInterface $logger = new NullLogger(),
@@ -100,6 +104,16 @@ readonly class ChatNotificationService
 
         $push = $notification->asPushMessage(new NoRecipient());
         $chat = $notification->asChatMessage(new NoRecipient(), $webhookScheme->value);
+
+        // These transports reject the messages that do not have the following options
+        if (WebhookScheme::ZULIP === $webhookScheme) {
+            $chat->options(new ZulipOptions($dsn->getOption('topic', self::DEFAULT_ZULIP_TOPIC)));
+        } elseif (WebhookScheme::ENGAGESPOT === $webhookScheme) {
+            $push->options(new EngagespotOptions([
+                'to' => null,
+                'identifiers' => explode(',', $dsn->getRequiredOption('to')),
+            ]));
+        }
 
         $factory = $transportFactory->create($dsn);
 
