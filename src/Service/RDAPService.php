@@ -826,7 +826,10 @@ class RDAPService
      */
     public function isToBeUpdated(Domain $domain, bool $fromUser = true, bool $intensifyLastDay = false): bool
     {
-        $updatedAtDiff = $domain->getUpdatedAt()->diff(new \DateTimeImmutable());
+        $now = new \DateTimeImmutable();
+        $updatedAtDiff = $domain->getUpdatedAt()->diff($now);
+        // The properties of a DateInterval (h, i, s) are only components of the elapsed time, not its total
+        $secondsDiff = $now->getTimestamp() - $domain->getUpdatedAt()->getTimestamp();
 
         if ($updatedAtDiff->days >= 7) {
             return true;
@@ -838,12 +841,11 @@ class RDAPService
 
         $expiresIn = $this->getExpiresInDays($domain);
 
-        if ($updatedAtDiff->s >= 5 && $intensifyLastDay && (0 === $expiresIn || 1 === $expiresIn)) {
+        if ($secondsDiff >= 5 && $intensifyLastDay && (0 === $expiresIn || 1 === $expiresIn)) {
             return true;
         }
 
-        $minutesDiff = $updatedAtDiff->h * 60 + $updatedAtDiff->i;
-        if (($minutesDiff >= 12 || $fromUser) && $domain->isToBeWatchClosely()) {
+        if (($secondsDiff >= 12 * 60 || $fromUser) && $domain->isToBeWatchClosely()) {
             return true;
         }
 
