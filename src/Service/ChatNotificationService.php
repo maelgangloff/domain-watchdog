@@ -6,14 +6,19 @@ use App\Config\WebhookScheme;
 use App\Entity\Watchlist;
 use App\Exception\UnsupportedDsnSchemeException;
 use App\Notifier\DomainWatchdogNotification;
+use Symfony\Component\HttpClient\HttpClient;
+use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\Notifier\Exception\TransportExceptionInterface;
 use Symfony\Component\Notifier\Recipient\NoRecipient;
+use Symfony\Component\Notifier\Transport\AbstractTransport;
 use Symfony\Component\Notifier\Transport\AbstractTransportFactory;
 use Symfony\Component\Notifier\Transport\Dsn;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 readonly class ChatNotificationService
 {
     public function __construct(
+        private ?HttpClientInterface $httpClient = null,
     ) {
     }
 
@@ -29,6 +34,8 @@ readonly class ChatNotificationService
             return;
         }
 
+        $safeClient = new NoPrivateNetworkHttpClient($this->httpClient ?? HttpClient::create());
+
         foreach ($webhookDsn as $dsnString) {
             $dsn = new Dsn($dsnString);
 
@@ -41,12 +48,17 @@ readonly class ChatNotificationService
 
             $transportFactoryClass = $webhookScheme->getChatTransportFactory();
             /** @var AbstractTransportFactory $transportFactory */
-            $transportFactory = new $transportFactoryClass();
+            $transportFactory = new $transportFactoryClass(null, $safeClient);
 
             $push = $notification->asPushMessage(new NoRecipient());
             $chat = $notification->asChatMessage(new NoRecipient(), $webhookScheme->value);
 
             $factory = $transportFactory->create($dsn);
+
+            // Some Symfony Notifier 7.3 bridge factories (e.g. ntfy and zulip) do not
+            // forward the factory HTTP client to the transport it creates, which then
+            // builds an unrestricted client lazily; enforce the restricted one here.
+            (new \ReflectionProperty(AbstractTransport::class, 'client'))->setValue($factory, $safeClient);
 
             if ($factory->supports($push)) {
                 $factory->send($push);
