@@ -6,6 +6,8 @@ use App\Dto\Connector\DefaultProviderDto;
 use App\Dto\Connector\EppClientProviderDto;
 use App\Entity\Domain;
 use App\Exception\Provider\EppContactIsAvailableException;
+use App\Exception\Provider\ForbiddenHostException;
+use App\Service\PublicHostResolver;
 use Metaregistrar\EPP\eppCheckContactRequest;
 use Metaregistrar\EPP\eppCheckContactResponse;
 use Metaregistrar\EPP\eppCheckDomainRequest;
@@ -37,6 +39,7 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
         CacheItemPoolInterface $cacheItemPool,
         DenormalizerInterface&NormalizerInterface $serializer,
         ValidatorInterface $validator,
+        private readonly PublicHostResolver $hostResolver,
     ) {
         parent::__construct($cacheItemPool, $serializer, $validator);
     }
@@ -149,6 +152,7 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
     /**
      * @throws eppException
      * @throws ExceptionInterface
+     * @throws ForbiddenHostException when the server is not on the public network
      */
     private function connect(): void
     {
@@ -156,8 +160,16 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
             return;
         }
 
+        $url = parse_url($this->authData->hostname);
+        if (!isset($url['scheme'], $url['host'])) {
+            throw ForbiddenHostException::fromHost($this->authData->hostname);
+        }
+        $host = trim($url['host'], '[]');
+        $ip = $this->hostResolver->resolve($host);
+
         $conn = new eppConnection(false, null);
-        $conn->setHostname($this->authData->hostname);
+        // Connect to the IP address that has just been checked, so the name is not resolved again
+        $conn->setHostname(sprintf(str_contains($ip, ':') ? '%s://[%s]' : '%s://%s', $url['scheme'], $ip));
         $conn->setVersion($this->authData->version);
         $conn->setLanguage($this->authData->language);
         $conn->setPort($this->authData->port);
@@ -166,6 +178,10 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
         $conn->setPassword($this->authData->auth->password);
 
         $ssl = (array) $this->serializer->normalize($this->authData->auth->ssl, 'json');
+        // Unset options must be omitted: PHP would read a null verify_depth as 0 and reject valid certificate chains
+        $ssl = array_filter($ssl, static fn (mixed $value): bool => null !== $value && '' !== $value);
+        // As the connection is made to an IP address, the name is needed for SNI and certificate verification
+        $ssl['peer_name'] ??= $host;
 
         if (isset($this->authData->file_certificate_pem, $this->authData->file_certificate_key)) {
             $conn->setSslContext(stream_context_create(['ssl' => [
@@ -187,7 +203,7 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
 
     private function disconnect(): void
     {
-        $this->eppClient->disconnect();
+        $this->eppClient?->disconnect();
     }
 
     public function __destruct()
