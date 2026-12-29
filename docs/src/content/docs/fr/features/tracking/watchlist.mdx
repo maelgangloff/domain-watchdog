@@ -26,6 +26,16 @@ Si le même nom de domaine est présent sur plusieurs Watchlist, il n'est pas po
 
 Maintenant, c'est à votre tour de créer une Watchlist !
 
+## Webhooks
+
+En plus des emails, les notifications peuvent être envoyées à un ou plusieurs webhooks (Slack, Mattermost, Discord, ntfy, etc.).
+Une notification de test est envoyée à chaque enregistrement de la Watchlist : si un webhook est injoignable, la Watchlist n'est pas enregistrée.
+
+:::caution
+Pour des raisons de sécurité, un webhook doit être joignable à une adresse IP publique. Les services hébergés sur un réseau privé
+(`localhost`, `192.168.0.0/16`, réseau Docker, etc.) sont bloqués, et aucun paramètre ne permet de les autoriser.
+:::
+
 ## Limitations
 
 Selon la configuration de l'instance, il existe plusieurs limitations pour encadrer le comportement des utilisateurs.

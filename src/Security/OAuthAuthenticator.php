@@ -8,6 +8,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use KnpU\OAuth2ClientBundle\Client\ClientRegistry;
 use KnpU\OAuth2ClientBundle\Security\Authenticator\OAuth2Authenticator;
 use Lexik\Bundle\JWTAuthenticationBundle\Services\JWTTokenManagerInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\Cookie;
 use Symfony\Component\HttpFoundation\RedirectResponse;
@@ -16,6 +17,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\RouterInterface;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
+use Symfony\Component\Security\Core\Exception\CustomUserMessageAuthenticationException;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
 use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPassport;
@@ -29,6 +31,7 @@ class OAuthAuthenticator extends OAuth2Authenticator implements AuthenticationEn
         private readonly EntityManagerInterface $em,
         private readonly RouterInterface $router,
         private readonly JWTTokenManagerInterface $JWTManager,
+        private readonly LoggerInterface $logger,
         #[Autowire(param: 'http_secure_cookie')]
         protected bool $httpSecureCookie,
     ) {
@@ -54,9 +57,15 @@ class OAuthAuthenticator extends OAuth2Authenticator implements AuthenticationEn
                 /** @var OAuthResourceOwner $userFromToken */
                 $userFromToken = $client->fetchUserFromToken($accessToken);
 
+                if (!$userFromToken->isEmailVerified()) {
+                    throw new CustomUserMessageAuthenticationException('Your email address is not verified by the identity provider.');
+                }
+
                 $existingUser = $this->userRepository->findOneBy(['email' => $userFromToken->getEmail()]);
 
                 if ($existingUser) {
+                    $this->revokeUnprovenCredentials($existingUser);
+
                     return $existingUser;
                 }
 
@@ -68,6 +77,30 @@ class OAuthAuthenticator extends OAuth2Authenticator implements AuthenticationEn
                 return $user;
             })
         );
+    }
+
+    /**
+     * Anyone may have registered this address if its ownership has never been proven (REGISTRATION_VERIFY_EMAIL=false,
+     * or confirmation still pending). The identity provider now proves who the owner is, so the password chosen at
+     * registration is removed. Updating the verification date also revokes the tokens issued until now.
+     *
+     * @see JWTRevocationListener
+     */
+    private function revokeUnprovenCredentials(User $user): void
+    {
+        // Without confirmation by email, both dates are set to the same value at registration
+        $isEmailProven = null !== $user->getVerifiedAt() && $user->getVerifiedAt() > $user->getCreatedAt();
+
+        if (null === $user->getPassword() || $isEmailProven) {
+            return;
+        }
+
+        $user->setPassword(null)->setVerifiedAt(new \DateTimeImmutable());
+        $this->em->flush();
+
+        $this->logger->notice('The password of this user has been removed on SSO login, because the email address had never been verified', [
+            'username' => $user->getUserIdentifier(),
+        ]);
     }
 
     public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): RedirectResponse

@@ -34,5 +34,9 @@ These recommendations rely on the settings described in the [configuration](/en/
 - Serve the instance over HTTPS behind a reverse proxy and keep `HTTP_SECURE_COOKIE` set to `true`.
 - On a public instance, disable open registration (`REGISTRATION_ENABLED=false`), require email verification
   (`REGISTRATION_VERIFY_EMAIL=true`) or limit usage with `LIMITED_FEATURES` and the `LIMIT_MAX_*` variables.
+- If you use an external SSO, disable open registration or require email verification. Otherwise, anyone can register the
+  address of a future SSO user: on their first SSO login, the password of such an unverified account is removed and its
+  sessions are revoked, but the content already present in the account is kept. This also applies to accounts created
+  before v1.2.4, even if their address had been verified: these users must then keep using SSO.
 - Registrar API credentials stored in Connectors allow domain purchases: create dedicated API keys with the smallest
   possible scope at your registrar, and revoke them when you delete a Connector.

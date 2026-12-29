@@ -33,6 +33,14 @@ class OAuthResourceOwner implements ResourceOwnerInterface
         return $this->response['email'];
     }
 
+    /**
+     * The claim is optional: only a provider that explicitly reports the address as unverified is distrusted.
+     */
+    public function isEmailVerified(): bool
+    {
+        return filter_var($this->response['email_verified'] ?? true, FILTER_VALIDATE_BOOL);
+    }
+
     public function getName(): string
     {
         return $this->response['name'];
