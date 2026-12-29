@@ -30,6 +30,16 @@ possible to predict in advance which user will win the domain name. The choice i
 
 Now, it's your turn to create a Watchlist!
 
+## Webhooks
+
+In addition to emails, notifications can be sent to one or more webhooks (Slack, Mattermost, Discord, ntfy, etc.).
+A test notification is sent each time the Watchlist is saved: if a webhook cannot be reached, the Watchlist is not saved.
+
+:::caution
+For security reasons, a webhook must be reachable at a public IP address. Services hosted on a private network
+(`localhost`, `192.168.0.0/16`, Docker network, etc.) are blocked, and there is no setting to allow them.
+:::
+
 ## Limitations
 
 Depending on the instance configuration, there are several limitations to frame user behavior.

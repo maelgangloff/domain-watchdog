@@ -6,6 +6,8 @@ use App\Config\WebhookScheme;
 use App\Entity\Watchlist;
 use App\Exception\UnsupportedDsnSchemeException;
 use App\Notifier\DomainWatchdogNotification;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Symfony\Component\HttpClient\HttpClient;
 use Symfony\Component\HttpClient\NoPrivateNetworkHttpClient;
 use Symfony\Component\Notifier\Exception\TransportExceptionInterface;
@@ -19,10 +21,32 @@ readonly class ChatNotificationService
 {
     public function __construct(
         private ?HttpClientInterface $httpClient = null,
+        private LoggerInterface $logger = new NullLogger(),
     ) {
     }
 
     /**
+     * To be used by background tasks: a webhook that is unreachable, forbidden or misconfigured must neither
+     * interrupt the task nor cause it to be retried (a domain could be ordered twice, emails sent again).
+     *
+     * @return bool whether the notification has been sent to all the webhooks
+     */
+    public function trySendChatNotification(Watchlist $watchlist, DomainWatchdogNotification $notification): bool
+    {
+        try {
+            $this->sendChatNotification($watchlist, $notification);
+        } catch (\Exception) {
+            // Each failure has already been logged
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * A failing webhook does not prevent the notification from being sent to the following ones:
+     * the first exception is thrown once all the webhooks have been tried.
+     *
      * @throws UnsupportedDsnSchemeException
      * @throws TransportExceptionInterface
      */
@@ -34,39 +58,66 @@ readonly class ChatNotificationService
             return;
         }
 
-        $safeClient = new NoPrivateNetworkHttpClient($this->httpClient ?? HttpClient::create());
+        $safeClient = new NoPrivateNetworkHttpClient(
+            $this->httpClient ?? HttpClient::create(),
+            PublicHostResolver::FORBIDDEN_SUBNETS,
+        );
+
+        $firstException = null;
 
         foreach ($webhookDsn as $dsnString) {
-            $dsn = new Dsn($dsnString);
+            try {
+                $this->sendToWebhook($dsnString, $notification, $safeClient);
+            } catch (\Exception $exception) {
+                $this->logger->warning('Unable to send a notification to a webhook of this Watchlist', [
+                    'watchlist' => $watchlist->getToken(),
+                    'exception' => $exception,
+                ]);
 
-            $scheme = $dsn->getScheme();
-            $webhookScheme = WebhookScheme::tryFrom($scheme);
-
-            if (null === $webhookScheme) {
-                throw new UnsupportedDsnSchemeException($scheme);
+                $firstException ??= $exception;
             }
+        }
 
-            $transportFactoryClass = $webhookScheme->getChatTransportFactory();
-            /** @var AbstractTransportFactory $transportFactory */
-            $transportFactory = new $transportFactoryClass(null, $safeClient);
+        if (null !== $firstException) {
+            throw $firstException;
+        }
+    }
 
-            $push = $notification->asPushMessage(new NoRecipient());
-            $chat = $notification->asChatMessage(new NoRecipient(), $webhookScheme->value);
+    /**
+     * @throws UnsupportedDsnSchemeException
+     * @throws TransportExceptionInterface
+     */
+    private function sendToWebhook(string $dsnString, DomainWatchdogNotification $notification, HttpClientInterface $safeClient): void
+    {
+        $dsn = new Dsn($dsnString);
 
-            $factory = $transportFactory->create($dsn);
+        $scheme = $dsn->getScheme();
+        $webhookScheme = WebhookScheme::tryFrom($scheme);
 
-            // Some Symfony Notifier 7.3 bridge factories (e.g. ntfy and zulip) do not
-            // forward the factory HTTP client to the transport it creates, which then
-            // builds an unrestricted client lazily; enforce the restricted one here.
-            (new \ReflectionProperty(AbstractTransport::class, 'client'))->setValue($factory, $safeClient);
+        if (null === $webhookScheme) {
+            throw new UnsupportedDsnSchemeException($scheme);
+        }
 
-            if ($factory->supports($push)) {
-                $factory->send($push);
-            } elseif ($factory->supports($chat)) {
-                $factory->send($chat);
-            } else {
-                throw new \InvalidArgumentException('Unsupported message type');
-            }
+        $transportFactoryClass = $webhookScheme->getChatTransportFactory();
+        /** @var AbstractTransportFactory $transportFactory */
+        $transportFactory = new $transportFactoryClass(null, $safeClient);
+
+        $push = $notification->asPushMessage(new NoRecipient());
+        $chat = $notification->asChatMessage(new NoRecipient(), $webhookScheme->value);
+
+        $factory = $transportFactory->create($dsn);
+
+        // Some Symfony Notifier 7.3 bridge factories (e.g. ntfy and zulip) do not
+        // forward the factory HTTP client to the transport it creates, which then
+        // builds an unrestricted client lazily; enforce the restricted one here.
+        (new \ReflectionProperty(AbstractTransport::class, 'client'))->setValue($factory, $safeClient);
+
+        if ($factory->supports($push)) {
+            $factory->send($push);
+        } elseif ($factory->supports($chat)) {
+            $factory->send($chat);
+        } else {
+            throw new \InvalidArgumentException('Unsupported message type');
         }
     }
 }

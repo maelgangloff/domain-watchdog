@@ -17,7 +17,9 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\Notifier\Exception\ExceptionInterface as NotifierExceptionInterface;
 use Symfony\Component\Serializer\Exception\ExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\ExceptionInterface as HttpClientExceptionInterface;
 
 readonly class WatchlistUpdateProcessor implements ProcessorInterface
 {
@@ -88,7 +90,18 @@ readonly class WatchlistUpdateProcessor implements ProcessorInterface
             }
         }
 
-        $this->chatNotificationService->sendChatNotification($data, new TestChatNotification());
+        try {
+            $this->chatNotificationService->sendChatNotification($data, new TestChatNotification());
+        } catch (NotifierExceptionInterface|HttpClientExceptionInterface $exception) {
+            $this->logger->notice('The test notification could not be sent to the webhooks of this Watchlist', [
+                'username' => $user->getUserIdentifier(),
+                'watchlist' => $data->getToken(),
+                'exception' => $exception,
+            ]);
+
+            // Do not expose the cause, it would give information about the network of the server
+            throw new BadRequestHttpException('The test notification could not be sent, please check the webhooks of this Watchlist');
+        }
 
         if ($connector = $data->getConnector()) {
             if (!$user->getConnectors()->contains($connector)) {

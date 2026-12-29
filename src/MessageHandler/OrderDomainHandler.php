@@ -138,7 +138,7 @@ final readonly class OrderDomainHandler
             }
             $notification = (new DomainOrderNotification($this->sender, $domain, $connector));
             $this->mailer->send($notification->asEmailMessage(new Recipient($watchlist->getUser()->getEmail()))->getMessage());
-            $this->chatNotificationService->sendChatNotification($watchlist, $notification);
+            $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
 
             $domainPurchase = $this->domainPurchaseSuccessRepository->findOneBy([
                 'domain' => $domain,
@@ -176,7 +176,7 @@ final readonly class OrderDomainHandler
             }
             $notification = (new DomainOrderErrorNotification($this->sender, $domain));
             $this->mailer->send($notification->asEmailMessage(new Recipient($watchlist->getUser()->getEmail()))->getMessage());
-            $this->chatNotificationService->sendChatNotification($watchlist, $notification);
+            $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
 
             $this->updateDomainPurchaseFailure($domain, $connector, $message, $exception);
 
