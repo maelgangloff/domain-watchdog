@@ -9,6 +9,8 @@ use ApiPlatform\Metadata\GetCollection;
 use ApiPlatform\Metadata\Patch;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
+use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
+use ApiPlatform\OpenApi\Model\Response as OpenApiResponse;
 use App\Repository\WatchlistRepository;
 use App\State\MyWatchlistsProvider;
 use App\State\WatchlistUpdateProcessor;
@@ -26,10 +28,10 @@ use Symfony\Component\Validator\Constraints as Assert;
     shortName: 'Watchlist',
     operations: [
         new GetCollection(
-            openapiContext: [
-                'summary' => 'Retrieve all my Watchlists',
-                'description' => 'This endpoint allows you to retrieve the list of your Watchlists.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Retrieve all my Watchlists',
+                description: 'This endpoint allows you to retrieve the list of your Watchlists.',
+            ),
             normalizationContext: [
                 'groups' => [
                     'watchlist:list',
@@ -40,10 +42,10 @@ use Symfony\Component\Validator\Constraints as Assert;
             provider: MyWatchlistsProvider::class,
         ),
         new Get(
-            openapiContext: [
-                'summary' => 'Retrieve the details of a Watchlist',
-                'description' => 'This endpoint allows you to retrieve the details of one of the Watchlists.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Retrieve the details of a Watchlist',
+                description: 'This endpoint allows you to retrieve the details of one of the Watchlists.',
+            ),
             normalizationContext: [
                 'groups' => [
                     'watchlist:item',
@@ -59,84 +61,84 @@ use Symfony\Component\Validator\Constraints as Assert;
         ),
         new Get(
             routeName: 'watchlist_calendar',
-            openapiContext: [
-                'summary' => 'iCal feed of a Watchlist',
-                'description' => 'This endpoint allows you to retrieve the iCalendar feed from a Watchlist. This feed contains events that have occurred on your monitored domain names.',
-                'responses' => [
-                    '200' => [
-                        'description' => 'Watchlist iCalendar',
-                        'content' => [
+            openapi: new OpenApiOperation(
+                summary: 'iCal feed of a Watchlist',
+                description: 'This endpoint allows you to retrieve the iCalendar feed from a Watchlist. This feed contains events that have occurred on your monitored domain names.',
+                responses: [
+                    '200' => new OpenApiResponse(
+                        description: 'Watchlist iCalendar',
+                        content: new \ArrayObject([
                             'text/calendar' => [
                                 'schema' => [
                                     'type' => 'string',
                                     'format' => 'text',
                                 ],
                             ],
-                        ],
-                    ],
+                        ]),
+                    ),
                 ],
-            ],
+            ),
             read: false,
             deserialize: false,
             serialize: false,
             name: 'calendar'
         ),
         new Post(
-            openapiContext: [
-                'summary' => 'Create a Watchlist',
-                'description' => 'This endpoint allows you to create a new Watchlist. If the entered domain names are unknown or do not exist, an initial RDAP query will be performed on each of these domain names to establish a baseline. In other words, if you register a long Watchlist with unknown domain names, the query may take some time.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Create a Watchlist',
+                description: 'This endpoint allows you to create a new Watchlist. If the entered domain names are unknown or do not exist, an initial RDAP query will be performed on each of these domain names to establish a baseline. In other words, if you register a long Watchlist with unknown domain names, the query may take some time.',
+            ),
             normalizationContext: ['groups' => 'watchlist:list'],
             denormalizationContext: ['groups' => 'watchlist:create'],
             processor: WatchlistUpdateProcessor::class,
         ),
         new Put(
-            openapiContext: [
-                'summary' => 'Edit a Watchlist',
-                'description' => 'This endpoint allows you to modify a Watchlist.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Edit a Watchlist',
+                description: 'This endpoint allows you to modify a Watchlist.',
+            ),
             normalizationContext: ['groups' => 'watchlist:list'],
             denormalizationContext: ['groups' => ['watchlist:update']],
             security: 'object.getUser() == user',
             processor: WatchlistUpdateProcessor::class,
         ),
         new Patch(
-            openapiContext: [
-                'summary' => 'Edit a Watchlist',
-                'description' => 'This endpoint allows you to modify a Watchlist.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Edit a Watchlist',
+                description: 'This endpoint allows you to modify a Watchlist.',
+            ),
             normalizationContext: ['groups' => 'watchlist:list'],
             denormalizationContext: ['groups' => ['watchlist:update']],
             security: 'object.getUser() == user',
             processor: WatchlistUpdateProcessor::class,
         ),
         new Delete(
-            openapiContext: [
-                'summary' => 'Delete a Watchlist',
-                'description' => 'This endpoint allows you to delete a Watchlist.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Delete a Watchlist',
+                description: 'This endpoint allows you to delete a Watchlist.',
+            ),
             security: 'object.getUser() == user'
         ),
         new Get(
             routeName: 'watchlist_rss_status',
             defaults: ['_format' => 'xml'],
-            openapiContext: [
-                'summary' => 'RSS feed of a Watchlist (EPP status)',
-                'description' => 'This experimental endpoint allows retrieving the RSS feed of a Watchlist. New entries in the feed correspond to a change in the EPP status of a domain name.',
-                'responses' => [
-                    '200' => [
-                        'description' => 'Domain EPP status RSS feed',
-                        'content' => [
+            openapi: new OpenApiOperation(
+                summary: 'RSS feed of a Watchlist (EPP status)',
+                description: 'This experimental endpoint allows retrieving the RSS feed of a Watchlist. New entries in the feed correspond to a change in the EPP status of a domain name.',
+                responses: [
+                    '200' => new OpenApiResponse(
+                        description: 'Domain EPP status RSS feed',
+                        content: new \ArrayObject([
                             'application/atom+xml' => [
                                 'schema' => [
                                     'type' => 'string',
                                     'format' => 'text',
                                 ],
                             ],
-                        ],
-                    ],
+                        ]),
+                    ),
                 ],
-            ],
+            ),
             read: false,
             deserialize: false,
             serialize: false,
@@ -145,24 +147,24 @@ use Symfony\Component\Validator\Constraints as Assert;
         new Get(
             routeName: 'watchlist_rss_events',
             defaults: ['_format' => 'xml'],
-            openapiContext: [
-                'summary' => 'RSS feed of a Watchlist (events)',
-                'description' => 'This experimental endpoint allows retrieving the RSS feed of a Watchlist. New entries in the feed correspond to a change in events for a domain name.',
+            openapi: new OpenApiOperation(
+                summary: 'RSS feed of a Watchlist (events)',
+                description: 'This experimental endpoint allows retrieving the RSS feed of a Watchlist. New entries in the feed correspond to a change in events for a domain name.',
 
-                'responses' => [
-                    '200' => [
-                        'description' => 'Domain events RSS feed',
-                        'content' => [
+                responses: [
+                    '200' => new OpenApiResponse(
+                        description: 'Domain events RSS feed',
+                        content: new \ArrayObject([
                             'application/atom+xml' => [
                                 'schema' => [
                                     'type' => 'string',
                                     'format' => 'text',
                                 ],
                             ],
-                        ],
-                    ],
+                        ]),
+                    ),
                 ],
-            ],
+            ),
             read: false,
             deserialize: false,
             serialize: false,

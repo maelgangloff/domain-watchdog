@@ -25,7 +25,7 @@
     "ext-iconv": "*",
     "ext-redis": "*",
     "ext-simplexml": "*",
-    "api-platform/core": "^3.3",
+    "api-platform/core": "^4.4.13",
     "doctrine/dbal": "^3",
     "doctrine/doctrine-bundle": "^2.12",
     "doctrine/doctrine-migrations-bundle": "^3.3",
