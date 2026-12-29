@@ -196,7 +196,10 @@ jobs:
                         ${{ runner.os }}-node-
 
             -   name: Install frontend dependencies
-                run: npm install --global yarn && yarn install
+                run: npm install --global yarn && yarn install --frozen-lockfile
 
             -   name: Run ESLint
                 run: yarn run eslint
+
+            -   name: Run TypeScript type check
+                run: yarn run tsc --noEmit --skipLibCheck
