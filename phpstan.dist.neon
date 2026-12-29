@@ -7,3 +7,5 @@ parameters:
         - src/
         - tests/
         - migrations/
+    excludePaths:
+        - config/reference.php
