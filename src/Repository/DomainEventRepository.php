@@ -18,21 +18,6 @@ class DomainEventRepository extends ServiceEntityRepository
         parent::__construct($registry, DomainEvent::class);
     }
 
-    public function findLastDomainEvent(Domain $domain, string $action)
-    {
-        return $this->createQueryBuilder('de')
-            ->select()
-            ->where('de.domain = :domain')
-            ->andWhere('de.action = :action')
-            ->andWhere('de.deleted = FALSE')
-            ->orderBy('de.date', 'DESC')
-            ->setMaxResults(1)
-            ->getQuery()
-            ->setParameter('domain', $domain)
-            ->setParameter('action', $action)
-            ->getOneOrNullResult();
-    }
-
     public function findNewDomainEvents(Domain $domain, \DateTimeImmutable $updatedAt)
     {
         return $this->createQueryBuilder('de')
@@ -46,18 +31,6 @@ class DomainEventRepository extends ServiceEntityRepository
             ->getQuery()->getResult();
     }
 
-    public function setDomainEventAsDeleted(Domain $domain)
-    {
-        return $this->createQueryBuilder('de')
-            ->update()
-            ->set('de.deleted', ':deleted')
-            ->where('de.domain = :domain')
-            ->setParameter('deleted', true)
-            ->setParameter('domain', $domain)
-            ->getQuery()
-            ->execute();
-    }
-
     public function findLastDomainEventByEventAction(Domain $domain, EventAction $eventAction, bool $deleted): ?DomainEvent
     {
         return $this->createQueryBuilder('de')
@@ -69,6 +42,7 @@ class DomainEventRepository extends ServiceEntityRepository
             ->setParameter('deleted', $deleted)
             ->setParameter('domain', $domain)
             ->setParameter('action', $eventAction)
+            ->setMaxResults(1)
             ->getQuery()
             ->getOneOrNullResult();
     }

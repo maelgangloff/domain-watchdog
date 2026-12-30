@@ -50,6 +50,14 @@ readonly class WatchlistUpdateProcessor implements ProcessorInterface
         $data->setUser($user)->setToken($uriVariables['token'] ?? $data->getToken());
 
         if ($this->parameterBag->get('limited_features')) {
+            if (!isset($uriVariables['token']) && $user->getWatchlists()->count() >= (int) $this->parameterBag->get('limit_max_watchlist')) {
+                $this->logger->notice('User tried to create a Watchlist : the maximum number of Watchlists has been reached', [
+                    'username' => $user->getUserIdentifier(),
+                ]);
+
+                throw new AccessDeniedHttpException('You have exceeded the maximum number of Watchlists allowed');
+            }
+
             if ($data->getDomains()->count() > (int) $this->parameterBag->get('limit_max_watchlist_domains')) {
                 $this->logger->notice('User tried to update a Watchlist : the maximum number of domains has been reached for this Watchlist', [
                     'username' => $user->getUserIdentifier(),

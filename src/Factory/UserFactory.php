@@ -4,6 +4,7 @@ namespace App\Factory;
 
 use App\Entity\User;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
+use Symfony\Component\Uid\Uuid;
 use Zenstruck\Foundry\Persistence\PersistentObjectFactory;
 
 /**
@@ -41,7 +42,7 @@ final class UserFactory extends PersistentObjectFactory
         return [
             'createdAt' => $createdAt,
             'verifiedAt' => $createdAt,
-            'email' => self::faker()->unique()->safeEmail(),
+            'email' => Uuid::v4().'@example.com',
             'plainPassword' => $plainPassword,
             'roles' => ['ROLE_USER'],
         ];
