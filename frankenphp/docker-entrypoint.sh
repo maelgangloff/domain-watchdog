@@ -2,6 +2,12 @@
 set -e
 
 if [ "$1" = 'frankenphp' ] || [ "$1" = 'php' ] || [ "$1" = 'bin/console' ]; then
+	# The default value is public, and this key signs the email verification links
+	if [ "$APP_ENV" = 'prod' ] && { [ -z "$APP_SECRET" ] || [ "$APP_SECRET" = 'cacb7ba341ce4afca66611c4956a4699' ]; }; then
+		echo "APP_SECRET is not set or still has its public default value. Generate one with 'openssl rand -hex 32' and set it in .env.local"
+		exit 1
+	fi
+
 	# Install the project the first time PHP is started
 	# After the installation, the following block can be deleted
 	if [ ! -f composer.json ]; then

@@ -35,6 +35,8 @@ git clone https://github.com/maelgangloff/domain-watchdog.git
     ```shell
     cp .env .env.local
     ```
+    Remplacez la valeur de `APP_SECRET` par le résultat de `openssl rand -hex 32` : celle par défaut est publique.
+
     <LinkCard title="Configuration" description="Liste des variables d'environnement" href="/fr/install-config/configuration/"/>
 
 3. Générer la paire de clés cryptographiques pour la signature JWT
