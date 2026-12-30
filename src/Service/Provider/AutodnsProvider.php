@@ -15,10 +15,7 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
-use Symfony\Contracts\HttpClient\Exception\ClientExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
-use Symfony\Contracts\HttpClient\Exception\RedirectionExceptionInterface;
-use Symfony\Contracts\HttpClient\Exception\ServerExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 
@@ -96,89 +93,6 @@ class AutodnsProvider extends AbstractProvider
                 ])
                 ->toArray()
         )->toArray();
-    }
-
-    /**
-     * @throws RedirectionExceptionInterface
-     * @throws DecodingExceptionInterface
-     * @throws ClientExceptionInterface
-     * @throws TransportExceptionInterface
-     * @throws ServerExceptionInterface
-     */
-    public function registerZone(Domain $domain, bool $dryRun = false): void
-    {
-        $authData = $this->authData;
-
-        $ldhName = $domain->getLdhName();
-
-        if ($dryRun) {
-            return;
-        }
-
-        $zoneCheck = $this->client->request(
-            'POST',
-            '/v1/zone/_search?keys=name',
-            (new HttpOptions())
-                ->setAuthBasic($authData->username, $authData->password)
-                ->setHeader('Accept', 'application/json')
-                ->setHeader('X-Domainrobot-Context', (string) $authData->context)
-                ->setBaseUri(self::BASE_URL)
-                ->setJson([
-                    'filters' => [
-                        [
-                            'key' => 'name',
-                            'value' => $ldhName,
-                            'operator' => 'EQUAL',
-                        ],
-                    ],
-                ])
-                ->toArray()
-        )->toArray();
-
-        $responseDataIsEmpty = empty($zoneCheck['data']);
-
-        if ($responseDataIsEmpty) {
-            // The domain not yet exists in DNS Server, we create them
-
-            $this->client->request(
-                'POST',
-                '/v1/zone',
-                (new HttpOptions())
-                    ->setAuthBasic($authData->username, $authData->password)
-                    ->setHeader('Accept', 'application/json')
-                    ->setHeader('X-Domainrobot-Context', (string) $authData->context)
-                    ->setBaseUri(self::BASE_URL)
-                    ->setJson([
-                        'origin' => $ldhName,
-                        'main' => [
-                            'address' => null, // $authData['dns_ip'],
-                        ],
-                        'soa' => [
-                            'refresh' => 3600,
-                            'retry' => 7200,
-                            'expire' => 604800,
-                            'ttl' => 600,
-                        ],
-                        'action' => 'COMPLETE',
-                        'wwwInclude' => true,
-                        'nameServers' => [
-                            [
-                                'name' => 'a.ns14.net',
-                            ],
-                            [
-                                'name' => 'b.ns14.net',
-                            ],
-                            [
-                                'name' => 'c.ns14.net',
-                            ],
-                            [
-                                'name' => 'd.ns14.net',
-                            ],
-                        ],
-                    ])
-                    ->toArray()
-            )->toArray();
-        }
     }
 
     public function isSupported(Domain ...$domainList): bool
