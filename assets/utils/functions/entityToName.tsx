@@ -1,13 +1,8 @@
 import type {Entity} from '../api'
-import vCard from 'vcf'
+import {extractDetailsFromJCard} from './extractDetailsFromJCard'
 
 export const entityToName = (e: { entity: Entity }): string => {
-    if (e.entity.jCard.length === 0) return e.entity.handle
+    const {fn, organization} = extractDetailsFromJCard(e)
 
-    const jCard = vCard.fromJSON(e.entity.jCard)
-    let name = e.entity.handle
-    if (jCard.data.org && !Array.isArray(jCard.data.org) && jCard.data.org.valueOf() !== '') name = jCard.data.org.valueOf()
-    if (jCard.data.fn && !Array.isArray(jCard.data.fn) && jCard.data.fn.valueOf() !== '') name = jCard.data.fn.valueOf()
-
-    return name
+    return [fn, organization].find(name => name !== undefined && name !== '') ?? e.entity.handle
 }

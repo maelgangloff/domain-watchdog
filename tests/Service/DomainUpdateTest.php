@@ -91,7 +91,8 @@ final class DomainUpdateTest extends KernelTestCase
     public function testContactsAreUpdated(): void
     {
         $id = (new UuidV4())->toString();
-        $contact = fn (string $handle, string $role, string $name) => [
+        $address = ['', '', '1 rue de la Paix', 'Paris', '', '75002', 'FR'];
+        $contact = fn (string $handle, string $role, string $name, array $address) => [
             'handle' => $handle.$id,
             'roles' => [$role],
             'vcardArray' => ['vcard', [
@@ -99,19 +100,26 @@ final class DomainUpdateTest extends KernelTestCase
                 ['fn', new \stdClass(), 'text', $name],
                 ['tel', new \stdClass(), 'text', '1'],
                 ['tel', new \stdClass(), 'text', '2'],
+                ['adr', ['type' => 'home', 'cc' => 'FR'], 'text', $address],
             ]],
             'events' => [['eventAction' => 'registration', 'eventDate' => '2020-01-01T00:00:00Z']],
         ];
-        $response = fn (string $name) => new MockResponse(json_encode([
+        $response = fn (string $name, array $address) => new MockResponse(json_encode([
             'status' => ['active'],
             'secureDNS' => ['dsData' => [['keyTag' => 1, 'algorithm' => 9999, 'digest' => 'AA', 'digestType' => 2]]],
-            'entities' => [$contact('A', 'registrant', $name), $contact('B', 'technical', 'Tech')],
+            'entities' => [$contact('A', 'registrant', $name, $address), $contact('B', 'technical', 'Tech', $address)],
         ]));
-        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient([$response('Old'), $response('New'), $response('')]));
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient([
+            $response('Old', $address),
+            $response('New', $address),
+            $response('', array_fill(0, 7, '')),
+            $response('REDACTED FOR PRIVACY', ['', '', 'REDACTED', '', '', '', '']),
+        ]));
         $rdapService = self::getContainer()->get(RDAPService::class);
 
         $ldhName = $id.'.com';
-        foreach (['Old', 'New', 'New'] as $expected) {
+        // The current name comes first, then the previous ones. Masked values are ignored.
+        foreach ([['Old'], ['New', 'Old'], ['New', 'Old'], ['New', 'Old']] as $expected) {
             $rdapService->registerDomain($ldhName);
             $this->em()->clear();
 
@@ -123,10 +131,11 @@ final class DomainUpdateTest extends KernelTestCase
                 $this->assertCount(1, $entity->getEvents(), 'Both contacts have an event at the same date');
 
                 $card = $entity->getJCard()[1];
-                $this->assertCount(4, $card);
-                if ($entity->getHandle() === 'A'.$id) {
-                    $this->assertSame($expected, array_column($card, 3, 0)['fn']);
-                }
+                $values = fn (string $name) => array_column(array_filter($card, fn (array $prop) => $prop[0] === $name), 3);
+                $this->assertSame(['1', '2'], $values('tel'));
+                $this->assertSame([$address], $values('adr'));
+                $this->assertSame($entity->getHandle() === 'A'.$id ? $expected : ['Tech'], $values('fn'));
+                $this->assertSame(strtoupper($values('fn')[0]), $entity->getJCardFn());
             }
         }
     }

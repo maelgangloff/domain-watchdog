@@ -72,6 +72,7 @@ class RDAPService
     public const int PENDING_DELETE_DURATION_DAYS = 5;
     public const int REDEMPTION_PERIOD_DURATION_DAYS = 30;
     public const int AUTO_RENEW_PERIOD_DURATION_DAYS = 45;
+    private const int JCARD_MAX_PROPERTIES = 200;
 
     public function __construct(
         private readonly HttpClientInterface $client,
@@ -603,15 +604,7 @@ class RDAPService
             // The UZ registry uses the "elements" key
             $properties = $rdapEntity['vcardArray']['elements'] ?? $rdapEntity['vcardArray'][1] ?? [];
 
-            if (!empty($entity->getJCard())) {
-                // New values win, but a property that is now missing or redacted keeps its last known value
-                $properties = array_filter($properties, fn (array $prop) => '' !== ($prop[3] ?? ''));
-                $names = array_column($properties, 0);
-                $properties = [
-                    ...$properties,
-                    ...array_filter($entity->getJCard()[1], fn (array $prop) => !in_array($prop[0], $names)),
-                ];
-            }
+            $properties = self::mergeJCardProperties($properties, $entity->getJCard()[1] ?? []);
 
             if (!empty($properties)) {
                 $entity->setJCard(['vcard', $properties]);
@@ -854,6 +847,39 @@ class RDAPService
         }
 
         return false;
+    }
+
+    /**
+     * Current values come first, as readers use the first one, followed by all the previous values to keep a history.
+     * A masked property never hides a known value.
+     */
+    private static function mergeJCardProperties(array $current, array $previous): array
+    {
+        $properties = [];
+        foreach ([...$current, ...$previous] as $prop) {
+            $parameters = (array) ($prop[1] ?? []);
+            ksort($parameters); // PostgreSQL does not keep the order of the keys
+            $properties[json_encode([$prop[0], $parameters, $prop[3] ?? ''])] ??= $prop;
+        }
+
+        $known = array_filter($properties, fn (array $prop) => !self::isJCardPropertyMasked($prop));
+        $names = array_column($known, 0);
+        $masked = array_filter($properties, fn (array $prop) => self::isJCardPropertyMasked($prop) && !in_array($prop[0], $names));
+
+        // Some registries generate a new email address for each answer: the oldest values are dropped
+        return array_slice([...array_values($known), ...array_values($masked)], 0, self::JCARD_MAX_PROPERTIES);
+    }
+
+    private static function isJCardPropertyMasked(array $prop): bool
+    {
+        // An address may be given only as a label, with an empty structured value
+        $values = [$prop[1]['label'] ?? '', $prop[3] ?? ''];
+        $masked = true;
+        array_walk_recursive($values, function (mixed $value) use (&$masked): void {
+            $masked = $masked && ('' === trim((string) $value) || false !== stripos((string) $value, 'redacted'));
+        });
+
+        return $masked;
     }
 
     private static function daysBetween(\DateTimeImmutable $start, \DateTimeImmutable $end): int
