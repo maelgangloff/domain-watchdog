@@ -36,6 +36,12 @@ collecter des statistiques.
 2. Téléchargez le fichier [.env](https://github.com/maelgangloff/domain-watchdog/blob/develop/.env), renommez-le en `.env.local` et modifiez-le selon vos besoins.
    Ce fichier contient les paramètres de l'instance (envoi d'emails, inscription, limites, SSO…).
 
+   Remplacez la valeur de `APP_SECRET` par la vôtre : celle par défaut est publique et les conteneurs refusent de démarrer avec.
+
+   ```shell
+   openssl rand -hex 32
+   ```
+
    <LinkCard title="Configuration" description="Liste des variables d'environnement" href="/fr/install-config/configuration/#variables-denvironnement"/>
 
 3. Ajoutez des fichiers statiques pour personnaliser votre instance (sous `public/content`). Ce répertoire est monté dans le conteneur.
@@ -66,6 +72,9 @@ collecter des statistiques.
 
 Le conteneur `domainwatchdog` n'écoute que sur l'interface locale (`127.0.0.1:8080`). Pour le rendre accessible depuis
 Internet, placez devant lui un reverse proxy (Caddy, Nginx, Traefik…) et servez-le en HTTPS.
+
+Le reverse proxy doit envoyer les en-têtes `X-Forwarded-For` et `X-Forwarded-Proto` : les tentatives de connexion et
+d'inscription sont limitées par adresse IP. Les proxys d'un réseau privé sont acceptés par défaut (`SYMFONY_TRUSTED_PROXIES`).
 
 :::caution
 Si l'instance est servie en HTTP simple, passez `HTTP_SECURE_COOKIE` à `false` dans `docker-compose.yml`, sinon le

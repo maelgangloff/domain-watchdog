@@ -23,6 +23,8 @@ final readonly class ValidateConnectorCredentialsHandler
         #[Autowire(service: 'service_container')]
         private ContainerInterface $locator,
         private MailerInterface $mailer,
+        private string $mailerSenderEmail,
+        private string $mailerSenderName,
     ) {
     }
 
@@ -43,10 +45,10 @@ final readonly class ValidateConnectorCredentialsHandler
                 /** @var AbstractProvider $providerClient */
                 $providerClient = $this->locator->get($provider->getConnectorProvider());
                 $providerClient->authenticate($connector->getAuthData());
-            } catch (\Exception) {
+            } catch (\Throwable) {
                 $email = $connector->getUser()->getEmail();
                 $this->mailer->send(
-                    (new ValidateConnectorCredentialsErrorNotification(new Address($email), $connector))
+                    (new ValidateConnectorCredentialsErrorNotification(new Address($this->mailerSenderEmail, $this->mailerSenderName), $connector))
                         ->asEmailMessage(new Recipient($email))->getMessage()
                 );
             }

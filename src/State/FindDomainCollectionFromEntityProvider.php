@@ -7,14 +7,24 @@ use ApiPlatform\State\ProviderInterface;
 use App\Repository\DomainRepository;
 use App\Service\RDAPService;
 use Doctrine\ORM\Query\Expr\Join;
+use Symfony\Bundle\SecurityBundle\Security;
+use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
+use Symfony\Component\HttpKernel\KernelInterface;
+use Symfony\Component\RateLimiter\RateLimiterFactory;
 
 readonly class FindDomainCollectionFromEntityProvider implements ProviderInterface
 {
     public function __construct(
         private RequestStack $requestStack,
         private DomainRepository $domainRepository,
+        private KernelInterface $kernel,
+        private ParameterBagInterface $parameterBag,
+        private RateLimiterFactory $userRdapRequestsLimiter,
+        private RateLimiterFactory $publicRdapRequestsLimiter,
+        private Security $security,
     ) {
     }
 
@@ -41,6 +51,16 @@ readonly class FindDomainCollectionFromEntityProvider implements ProviderInterfa
         foreach ($forbidden as $word) {
             if (str_contains(strtolower($registrant.' '.$administrative), $word)) {
                 throw new BadRequestHttpException('Forbidden search term');
+            }
+        }
+
+        if (false === $this->kernel->isDebug() && true === $this->parameterBag->get('limited_features')) {
+            $user = $this->security->getUser();
+            $limiter = $user ? $this->userRdapRequestsLimiter->create($user->getUserIdentifier()) : $this->publicRdapRequestsLimiter->create($request->getClientIp());
+            $limit = $limiter->consume();
+
+            if (!$limit->isAccepted()) {
+                throw new TooManyRequestsHttpException($limit->getRetryAfter()->getTimestamp() - time());
             }
         }
 

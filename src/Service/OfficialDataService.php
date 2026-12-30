@@ -158,41 +158,44 @@ class OfficialDataService
                 )->getContent()
             ));
         array_shift($tldList);
+        $tldList = array_filter($tldList, fn (string $tld) => '' !== $tld);
 
-        $this->tldRepository->setAllTldAsDeleted();
-
-        foreach ($tldList as $tld) {
-            if ('' === $tld) {
-                continue;
-            }
-
-            $tldEntity = $this->tldRepository->findOneBy(['tld' => $tld]);
-
-            if (null === $tldEntity) {
-                $tldEntity = new Tld();
-                $tldEntity->setTld($tld);
-
-                $this->logger->notice('New TLD detected according to IANA', [
-                    'tld' => $tld,
-                ]);
-            } else {
-                $this->em->refresh($tldEntity);
-            }
-
-            $type = $this->getTldType($tld);
-
-            if (null !== $type) {
-                $tldEntity->setType($type);
-            } elseif (null === $tldEntity->isContractTerminated()) { // ICANN managed, must be a ccTLD
-                $tldEntity->setType(TldType::ccTLD);
-            } else {
-                $tldEntity->setType(TldType::gTLD);
-            }
-
-            $tldEntity->setDeletedAt(null);
-            $this->em->persist($tldEntity);
+        // The root zone holds more than 1400 TLDs: with a truncated list, all the others would be marked as deleted
+        if (count($tldList) < 1000) {
+            throw new \UnexpectedValueException('The list of TLDs received from IANA is incomplete');
         }
-        $this->em->flush();
+
+        $this->em->wrapInTransaction(function () use ($tldList): void {
+            $this->tldRepository->setAllTldAsDeleted();
+
+            foreach ($tldList as $tld) {
+                $tldEntity = $this->tldRepository->findOneBy(['tld' => $tld]);
+
+                if (null === $tldEntity) {
+                    $tldEntity = new Tld();
+                    $tldEntity->setTld($tld);
+
+                    $this->logger->notice('New TLD detected according to IANA', [
+                        'tld' => $tld,
+                    ]);
+                } else {
+                    $this->em->refresh($tldEntity);
+                }
+
+                $type = $this->getTldType($tld);
+
+                if (null !== $type) {
+                    $tldEntity->setType($type);
+                } elseif (null === $tldEntity->isContractTerminated()) { // ICANN managed, must be a ccTLD
+                    $tldEntity->setType(TldType::ccTLD);
+                } else {
+                    $tldEntity->setType(TldType::gTLD);
+                }
+
+                $tldEntity->setDeletedAt(null);
+                $this->em->persist($tldEntity);
+            }
+        });
     }
 
     /**

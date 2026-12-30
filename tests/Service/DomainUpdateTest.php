@@ -1,0 +1,181 @@
+<?php
+
+namespace App\Tests\Service;
+
+use App\Config\ConnectorProvider;
+use App\Entity\Connector;
+use App\Entity\Domain;
+use App\Entity\DomainEntity;
+use App\Entity\Tld;
+use App\Entity\User;
+use App\Entity\Watchlist;
+use App\Exception\DomainNotFoundException;
+use App\Factory\UserFactory;
+use App\Message\DetectDomainChange;
+use App\Message\OrderDomain;
+use App\Service\OfficialDataService;
+use App\Service\RDAPService;
+use Doctrine\ORM\EntityManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DependsExternal;
+use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\Uid\UuidV4;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
+use Zenstruck\Foundry\Test\Factories;
+
+final class DomainUpdateTest extends KernelTestCase
+{
+    use Factories;
+
+    public static function deletedResponseProvider(): array
+    {
+        return [
+            '404' => [new MockResponse('', ['http_code' => 404])],
+            'free status' => [new MockResponse('{"status": ["free"]}')],
+        ];
+    }
+
+    #[DataProvider('deletedResponseProvider')]
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testDeletionReachesEveryWatchlist(MockResponse $response): void
+    {
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient($response));
+        $domain = $this->createDomain();
+        $updatedAt = $domain->getUpdatedAt();
+        $withoutConnector = $this->createWatchlist($domain, false);
+        $withConnector = $this->createWatchlist($domain, true);
+        $this->em()->refresh($domain);
+
+        $bus = self::getContainer()->get('messenger.bus.default');
+        $bus->reset();
+
+        try {
+            self::getContainer()->get(RDAPService::class)->registerDomain($domain->getLdhName());
+            $this->fail('The domain name should not be found');
+        } catch (DomainNotFoundException) {
+        }
+
+        $this->assertTrue($domain->getDeleted());
+        $messages = array_column($bus->getDispatchedMessages(), 'message');
+        $alerts = array_filter($messages, fn ($m) => $m instanceof DetectDomainChange && $m->deleted);
+        $orders = array_values(array_filter($messages, fn ($m) => $m instanceof OrderDomain));
+        $this->assertEqualsCanonicalizing(
+            [$withoutConnector->getToken(), $withConnector->getToken()],
+            array_column($alerts, 'watchlistToken')
+        );
+        $this->assertSame([$withConnector->getToken()], array_column($orders, 'watchlistToken'));
+        $this->assertSame($updatedAt->getTimestamp(), $orders[0]->updatedAt->getTimestamp());
+    }
+
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testFailedUpdateIsRolledBack(): void
+    {
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient(new MockResponse(json_encode([
+            'status' => ['active'],
+            'events' => [['eventAction' => 'registration', 'eventDate' => 'not a date']],
+        ]))));
+        $domain = $this->createDomain();
+
+        try {
+            self::getContainer()->get(RDAPService::class)->registerDomain($domain->getLdhName());
+            $this->fail('The date should have been rejected');
+        } catch (\DateMalformedStringException) {
+        }
+
+        $this->assertFalse($this->em()->getConnection()->isTransactionActive());
+    }
+
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testContactsAreUpdated(): void
+    {
+        $id = (new UuidV4())->toString();
+        $contact = fn (string $handle, string $role, string $name) => [
+            'handle' => $handle.$id,
+            'roles' => [$role],
+            'vcardArray' => ['vcard', [
+                ['version', new \stdClass(), 'text', '4.0'],
+                ['fn', new \stdClass(), 'text', $name],
+                ['tel', new \stdClass(), 'text', '1'],
+                ['tel', new \stdClass(), 'text', '2'],
+            ]],
+            'events' => [['eventAction' => 'registration', 'eventDate' => '2020-01-01T00:00:00Z']],
+        ];
+        $response = fn (string $name) => new MockResponse(json_encode([
+            'status' => ['active'],
+            'secureDNS' => ['dsData' => [['keyTag' => 1, 'algorithm' => 9999, 'digest' => 'AA', 'digestType' => 2]]],
+            'entities' => [$contact('A', 'registrant', $name), $contact('B', 'technical', 'Tech')],
+        ]));
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient([$response('Old'), $response('New'), $response('')]));
+        $rdapService = self::getContainer()->get(RDAPService::class);
+
+        $ldhName = $id.'.com';
+        foreach (['Old', 'New', 'New'] as $expected) {
+            $rdapService->registerDomain($ldhName);
+            $this->em()->clear();
+
+            $domain = $this->em()->getRepository(Domain::class)->find($ldhName);
+            $this->assertCount(2, $domain->getDomainEntities());
+            /** @var DomainEntity $domainEntity */
+            foreach ($domain->getDomainEntities() as $domainEntity) {
+                $entity = $domainEntity->getEntity();
+                $this->assertCount(1, $entity->getEvents(), 'Both contacts have an event at the same date');
+
+                $card = $entity->getJCard()[1];
+                $this->assertCount(4, $card);
+                if ($entity->getHandle() === 'A'.$id) {
+                    $this->assertSame($expected, array_column($card, 3, 0)['fn']);
+                }
+            }
+        }
+    }
+
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testIncompleteTldListIsRejected(): void
+    {
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient(new MockResponse("# Version 1\nCOM\n")));
+
+        try {
+            self::getContainer()->get(OfficialDataService::class)->updateTldListIANA();
+            $this->fail('The list should have been rejected');
+        } catch (\UnexpectedValueException) {
+        }
+
+        $this->assertNotNull($this->em()->getRepository(Tld::class)->findOneBy(['tld' => 'fr', 'deletedAt' => null]));
+    }
+
+    private function em(): EntityManagerInterface
+    {
+        return self::getContainer()->get(EntityManagerInterface::class);
+    }
+
+    private function createDomain(): Domain
+    {
+        $domain = (new Domain())
+            ->setLdhName((new UuidV4())->toString().'.com')
+            ->setTld($this->em()->getReference(Tld::class, 'com'));
+        $domain->setUpdatedAt(new \DateTimeImmutable('-1 day'));
+        $this->em()->persist($domain);
+        $this->em()->flush();
+
+        return $domain;
+    }
+
+    private function createWatchlist(Domain $domain, bool $withConnector): Watchlist
+    {
+        $user = $this->em()->find(User::class, UserFactory::createOne()->getId());
+        $watchlist = (new Watchlist())->setUser($user)->addDomain($domain)->setTrackedEvents(['expiration'])->setEnabled(true);
+
+        if ($withConnector) {
+            $connector = (new Connector())->setUser($user)->setProvider(ConnectorProvider::GANDI)->setCreatedAt(new \DateTimeImmutable());
+            $this->em()->persist($connector);
+            $watchlist->setConnector($connector);
+        }
+
+        $this->em()->persist($watchlist);
+        $this->em()->flush();
+
+        return $watchlist;
+    }
+}

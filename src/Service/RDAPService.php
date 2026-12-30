@@ -16,16 +16,17 @@ use App\Entity\Nameserver;
 use App\Entity\NameserverEntity;
 use App\Entity\RdapServer;
 use App\Entity\Tld;
+use App\Entity\Watchlist;
 use App\Exception\DomainNotFoundException;
 use App\Exception\MalformedDomainException;
 use App\Exception\RdapServerException;
 use App\Exception\TldNotSupportedException;
 use App\Exception\UnknownRdapServerException;
+use App\Message\DetectDomainChange;
+use App\Message\OrderDomain;
 use App\Repository\DomainEntityRepository;
 use App\Repository\DomainEventRepository;
 use App\Repository\DomainRepository;
-use App\Repository\DomainStatusRepository;
-use App\Repository\EntityEventRepository;
 use App\Repository\EntityRepository;
 use App\Repository\IcannAccreditationRepository;
 use App\Repository\NameserverEntityRepository;
@@ -37,10 +38,12 @@ use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use Psr\Log\LoggerInterface;
+use Random\Randomizer;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpClient\Exception\ClientException;
 use Symfony\Component\HttpClient\Exception\ServerException;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Contracts\HttpClient\Exception\ClientExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\RedirectionExceptionInterface;
@@ -77,7 +80,6 @@ class RDAPService
         private readonly DomainEventRepository $domainEventRepository,
         private readonly NameserverRepository $nameserverRepository,
         private readonly NameserverEntityRepository $nameserverEntityRepository,
-        private readonly EntityEventRepository $entityEventRepository,
         private readonly DomainEntityRepository $domainEntityRepository,
         private readonly RdapServerRepository $rdapServerRepository,
         private readonly TldRepository $tldRepository,
@@ -88,27 +90,8 @@ class RDAPService
         private readonly InfluxdbService $influxService,
         #[Autowire(param: 'influxdb_enabled')]
         private readonly bool $influxdbEnabled,
-        private readonly DomainStatusRepository $domainStatusRepository,
+        private readonly MessageBusInterface $bus,
     ) {
-    }
-
-    /**
-     * @throws RedirectionExceptionInterface
-     * @throws DomainNotFoundException
-     * @throws DecodingExceptionInterface
-     * @throws TldNotSupportedException
-     * @throws ClientExceptionInterface
-     * @throws OptimisticLockException
-     * @throws TransportExceptionInterface
-     * @throws ServerExceptionInterface
-     * @throws MalformedDomainException
-     * @throws UnknownRdapServerException
-     */
-    public function registerDomains(array $domains): void
-    {
-        foreach ($domains as $fqdn) {
-            $this->registerDomain($fqdn);
-        }
     }
 
     /**
@@ -137,38 +120,39 @@ class RDAPService
         $domain = $this->domainRepository->findOneBy(['ldhName' => $idnDomain]);
 
         $rdapData = $this->fetchRdapResponse($rdapServer, $idnDomain, $domain);
-        $this->em->beginTransaction();
 
-        if (null === $domain) {
-            $domain = $this->initNewDomain($idnDomain, $tld);
-            $this->em->persist($domain);
-        }
+        // Some registries answer with this status instead of a 404
+        if (in_array('free', array_map('strtolower', (array) ($rdapData['status'] ?? [])))) {
+            if (null !== $domain) {
+                $this->markAsDeleted($domain);
+            }
 
-        $this->em->lock($domain, LockMode::PESSIMISTIC_WRITE);
-
-        $this->updateDomainStatus($domain, $rdapData);
-
-        if (in_array('free', $domain->getStatus())) {
             throw DomainNotFoundException::fromDomain($idnDomain);
         }
 
-        $domain
-            ->setRdapServer($rdapServer)
-            ->setDelegationSigned(isset($rdapData['secureDNS']['delegationSigned']) && $rdapData['secureDNS']['delegationSigned']);
+        return $this->em->wrapInTransaction(function () use ($domain, $idnDomain, $tld, $rdapServer, $rdapData): Domain {
+            if (null === $domain) {
+                $domain = $this->initNewDomain($idnDomain, $tld);
+                $this->em->persist($domain);
+            }
 
-        $this->updateDomainHandle($domain, $rdapData);
+            $this->em->lock($domain, LockMode::PESSIMISTIC_WRITE);
 
-        $this->updateDomainEvents($domain, $rdapData);
-        $this->updateDomainEntities($domain, $rdapData);
-        $this->updateDomainNameservers($domain, $rdapData);
-        $this->updateDomainDsData($domain, $rdapData);
+            $this->updateDomainStatus($domain, $rdapData);
 
-        $domain->setDeleted(false)->updateTimestamps();
+            $domain
+                ->setRdapServer($rdapServer)
+                ->setDelegationSigned(isset($rdapData['secureDNS']['delegationSigned']) && $rdapData['secureDNS']['delegationSigned']);
 
-        $this->em->flush();
-        $this->em->commit();
+            $this->updateDomainHandle($domain, $rdapData);
 
-        return $domain;
+            $this->updateDomainEvents($domain, $rdapData);
+            $this->updateDomainEntities($domain, $rdapData);
+            $this->updateDomainNameservers($domain, $rdapData);
+            $this->updateDomainDsData($domain, $rdapData);
+
+            return $domain->setDeleted(false)->updateTimestamps();
+        });
     }
 
     /**
@@ -256,7 +240,7 @@ class RDAPService
         ]);
 
         try {
-            $req = $this->client->request('GET', $rdapServerUrl.'domain/'.$idnDomain);
+            $req = $this->client->request('GET', $rdapServerUrl.'domain/'.$idnDomain, ['timeout' => 10, 'max_duration' => 20]);
             $this->statService->incrementStat('stats.rdap_queries.count');
 
             return $req->toArray();
@@ -280,23 +264,7 @@ class RDAPService
             || ($e instanceof TransportExceptionInterface && null !== $response && !in_array('content-length', $response->getHeaders(false)) && 404 === $response->getStatusCode())
         ) {
             if (null !== $domain) {
-                $this->logger->info('Domain name has been deleted from the WHOIS database', [
-                    'ldhName' => $idnDomain,
-                ]);
-
-                $domain->updateTimestamps();
-
-                if (!$domain->getDeleted() && $domain->getUpdatedAt() !== $domain->getCreatedAt()) {
-                    $this->em->persist((new DomainStatus())
-                        ->setDomain($domain)
-                        ->setCreatedAt($domain->getUpdatedAt())
-                        ->setDate($domain->getUpdatedAt())
-                        ->setAddStatus([])
-                        ->setDeleteStatus($domain->getStatus()));
-                }
-
-                $domain->setDeleted(true);
-                $this->em->flush();
+                $this->markAsDeleted($domain);
             }
 
             return DomainNotFoundException::fromDomain($idnDomain);
@@ -311,6 +279,44 @@ class RDAPService
         }
 
         return $e;
+    }
+
+    /**
+     * The transition to deleted happens only once: every Watchlist tracking the domain name is told here, whoever asked for the update.
+     */
+    private function markAsDeleted(Domain $domain): void
+    {
+        $this->logger->info('Domain name has been deleted from the WHOIS database', [
+            'ldhName' => $domain->getLdhName(),
+        ]);
+
+        $alreadyDeleted = $domain->getDeleted();
+        $updatedAt = $domain->getUpdatedAt();
+        $domain->updateTimestamps();
+
+        if (!$alreadyDeleted) {
+            $this->em->persist((new DomainStatus())
+                ->setDomain($domain)
+                ->setCreatedAt($domain->getUpdatedAt())
+                ->setDate($domain->getUpdatedAt())
+                ->setAddStatus([])
+                ->setDeleteStatus($domain->getStatus()));
+        }
+
+        $domain->setDeleted(true);
+        $this->em->flush();
+
+        if ($alreadyDeleted) {
+            return;
+        }
+
+        /** @var Watchlist $watchlist */
+        foreach ((new Randomizer())->shuffleArray($domain->getWatchlists()->toArray()) as $watchlist) {
+            if ($watchlist->getConnector()) {
+                $this->bus->dispatch(new OrderDomain($watchlist->getToken(), $domain->getLdhName(), $updatedAt));
+            }
+            $this->bus->dispatch(new DetectDomainChange($watchlist->getToken(), $domain->getLdhName(), $updatedAt, true));
+        }
     }
 
     private function initNewDomain(string $idnDomain, Tld $tld): Domain
@@ -336,12 +342,13 @@ class RDAPService
                 $this->em->persist($domain);
 
                 if ($domain->getUpdatedAt() !== $domain->getCreatedAt()) {
-                    $this->em->persist((new DomainStatus())
-                        ->setDomain($domain)
+                    $domainStatus = (new DomainStatus())
                         ->setCreatedAt(new \DateTimeImmutable('now'))
                         ->setDate($domain->getUpdatedAt())
                         ->setAddStatus($addedStatus)
-                        ->setDeleteStatus($deletedStatus));
+                        ->setDeleteStatus($deletedStatus);
+                    $domain->addDomainStatus($domainStatus);
+                    $this->em->persist($domainStatus);
                 }
             }
         } else {
@@ -367,30 +374,29 @@ class RDAPService
      */
     private function updateDomainEvents(Domain $domain, array $rdapData): void
     {
-        $this->domainEventRepository->setDomainEventAsDeleted($domain);
+        foreach ($domain->getEvents() as $event) {
+            $event->setDeleted(true);
+        }
 
         if (isset($rdapData['events']) && is_array($rdapData['events'])) {
             foreach ($rdapData['events'] as $rdapEvent) {
                 if ($rdapEvent['eventAction'] === EventAction::LastUpdateOfRDAPDatabase->value) {
                     continue;
                 }
+                $eventAction = strtolower($rdapEvent['eventAction']);
 
                 $event = $this->domainEventRepository->findOneBy([
-                    'action' => $rdapEvent['eventAction'],
+                    'action' => $eventAction,
                     'date' => new \DateTimeImmutable($rdapEvent['eventDate']),
                     'domain' => $domain,
                 ]);
 
                 if (null === $event) {
                     $event = new DomainEvent();
-                } else {
-                    // at this point Doctrine doesn't know that the events are
-                    // deleted in the database, so refresh in order to make the diff work
-                    $this->em->refresh($event);
                 }
 
                 $domain->addEvent($event
-                    ->setAction(strtolower($rdapEvent['eventAction']))
+                    ->setAction($eventAction)
                     ->setDate(new \DateTimeImmutable($rdapEvent['eventDate']))
                     ->setDeleted(false));
 
@@ -594,36 +600,21 @@ class RDAPService
         }
 
         if (isset($rdapEntity['vcardArray'])) {
-            if (empty($entity->getJCard())) {
-                if (!array_key_exists('elements', $rdapEntity['vcardArray'])) {
-                    $entity->setJCard($rdapEntity['vcardArray']);
-                } else {
-                    /*
-                     * UZ registry
-                     */
-                    $entity->setJCard([
-                        'vcard',
-                        $rdapEntity['vcardArray']['elements'],
-                    ]);
-                }
-            } else {
-                $properties = [];
-                if (!array_key_exists('elements', $rdapEntity['vcardArray'])) {
-                    foreach ($rdapEntity['vcardArray'][1] as $prop) {
-                        $properties[$prop[0]] = $prop;
-                    }
-                } else {
-                    /*
-                     * UZ registry
-                     */
-                    foreach ($rdapEntity['vcardArray']['elements'] as $prop) {
-                        $properties[$prop[0]] = $prop;
-                    }
-                }
-                foreach ($entity->getJCard()[1] as $prop) {
-                    $properties[$prop[0]] = $prop;
-                }
-                $entity->setJCard(['vcard', array_values($properties)]);
+            // The UZ registry uses the "elements" key
+            $properties = $rdapEntity['vcardArray']['elements'] ?? $rdapEntity['vcardArray'][1] ?? [];
+
+            if (!empty($entity->getJCard())) {
+                // New values win, but a property that is now missing or redacted keeps its last known value
+                $properties = array_filter($properties, fn (array $prop) => '' !== ($prop[3] ?? ''));
+                $names = array_column($properties, 0);
+                $properties = [
+                    ...$properties,
+                    ...array_filter($entity->getJCard()[1], fn (array $prop) => !in_array($prop[0], $names)),
+                ];
+            }
+
+            if (!empty($properties)) {
+                $entity->setJCard(['vcard', $properties]);
             }
         }
 
@@ -640,10 +631,13 @@ class RDAPService
                 if ($eventAction === EventAction::LastChanged->value || $eventAction === EventAction::LastUpdateOfRDAPDatabase->value) {
                     continue;
                 }
-                $event = $this->entityEventRepository->findOneBy([
-                    'action' => $rdapEntityEvent['eventAction'],
-                    'date' => new \DateTimeImmutable($rdapEntityEvent['eventDate']),
-                ]);
+                $eventAction = strtolower($eventAction);
+                $eventDate = new \DateTimeImmutable($rdapEntityEvent['eventDate']);
+                // Dates are stored without time zone, so the written values are compared
+                $event = $entity->getEvents()->findFirst(
+                    fn (int $key, EntityEvent $e) => $e->getAction() === $eventAction
+                        && $e->getDate()->format('Y-m-d H:i:s') === $eventDate->format('Y-m-d H:i:s')
+                );
 
                 if (null !== $event) {
                     $event->setDeleted(false);
@@ -652,8 +646,8 @@ class RDAPService
                 $entity->addEvent(
                     (new EntityEvent())
                         ->setEntity($entity)
-                        ->setAction(strtolower($rdapEntityEvent['eventAction']))
-                        ->setDate(new \DateTimeImmutable($rdapEntityEvent['eventDate']))
+                        ->setAction($eventAction)
+                        ->setDate($eventDate)
                         ->setDeleted(false));
             }
         }
@@ -693,12 +687,19 @@ class RDAPService
                     SORT_REGULAR
                 ) as $rdapDsData
             ) {
-                $dsData = new DnsKey();
+                $algorithm = Algorithm::tryFrom($rdapDsData['algorithm']);
+                $digestType = DigestType::tryFrom($rdapDsData['digestType']);
+                if (null === $algorithm || null === $digestType) {
+                    $this->logger->warning('DNSSEC algorithm or digest type is unknown', [
+                        'ldhName' => $domain->getLdhName(),
+                        'value' => $rdapDsData,
+                    ]);
+                    continue;
+                }
+
+                $dsData = (new DnsKey())->setAlgorithm($algorithm)->setDigestType($digestType);
                 if (array_key_exists('keyTag', $rdapDsData)) {
                     $dsData->setKeyTag(pack('n', $rdapDsData['keyTag']));
-                }
-                if (array_key_exists('algorithm', $rdapDsData)) {
-                    $dsData->setAlgorithm(Algorithm::from($rdapDsData['algorithm']));
                 }
                 if (array_key_exists('digest', $rdapDsData)) {
                     try {
@@ -719,9 +720,6 @@ class RDAPService
                         continue;
                     }
                     $dsData->setDigest($blob);
-                }
-                if (array_key_exists('digestType', $rdapDsData)) {
-                    $dsData->setDigestType(DigestType::from($rdapDsData['digestType']));
                 }
 
                 $digestLengthByte = [
@@ -756,7 +754,9 @@ class RDAPService
     private function calculateDaysFromStatus(Domain $domain, \DateTimeImmutable $now): ?int
     {
         /** @var ?DomainStatus $lastStatus */
-        $lastStatus = $this->domainStatusRepository->findLastDomainStatus($domain);
+        $lastStatus = $domain->getDomainStatuses()->reduce(
+            fn (?DomainStatus $last, DomainStatus $s) => null === $last || $s->getCreatedAt() > $last->getCreatedAt() ? $s : $last
+        );
 
         if (null === $lastStatus) {
             return null;
@@ -780,12 +780,12 @@ class RDAPService
 
     private function getRelevantDates(Domain $domain): array
     {
-        /** @var ?DomainEvent $expirationEvent */
-        $expirationEvent = $this->domainEventRepository->findLastDomainEvent($domain, 'expiration');
-        /** @var ?DomainEvent $deletionEvent */
-        $deletionEvent = $this->domainEventRepository->findLastDomainEvent($domain, 'deletion');
+        // Read from the collection, so that a list of domain names can be loaded with a constant number of queries
+        $lastDate = fn (string $action): ?\DateTimeImmutable => $domain->getEvents()
+            ->filter(fn (DomainEvent $e) => !$e->getDeleted() && $e->getAction() === $action)
+            ->reduce(fn (?\DateTimeImmutable $last, DomainEvent $e) => max($last, $e->getDate()));
 
-        return [$expirationEvent?->getDate(), $deletionEvent?->getDate()];
+        return [$lastDate('expiration'), $lastDate('deletion')];
     }
 
     public function getExpiresInDays(Domain $domain): ?int
@@ -826,12 +826,9 @@ class RDAPService
      */
     public function isToBeUpdated(Domain $domain, bool $fromUser = true, bool $intensifyLastDay = false): bool
     {
-        $now = new \DateTimeImmutable();
-        $updatedAtDiff = $domain->getUpdatedAt()->diff($now);
-        // The properties of a DateInterval (h, i, s) are only components of the elapsed time, not its total
-        $secondsDiff = $now->getTimestamp() - $domain->getUpdatedAt()->getTimestamp();
+        $elapsedSeconds = time() - $domain->getUpdatedAt()->getTimestamp();
 
-        if ($updatedAtDiff->days >= 7) {
+        if ($elapsedSeconds >= 7 * 86400) {
             return true;
         }
 
@@ -841,42 +838,23 @@ class RDAPService
 
         $expiresIn = $this->getExpiresInDays($domain);
 
-        if ($secondsDiff >= 5 && $intensifyLastDay && (0 === $expiresIn || 1 === $expiresIn)) {
+        if ($elapsedSeconds >= 5 && $intensifyLastDay && (0 === $expiresIn || 1 === $expiresIn)) {
             return true;
         }
 
-        if (($secondsDiff >= 12 * 60 || $fromUser) && $domain->isToBeWatchClosely()) {
+        if (($elapsedSeconds >= 12 * 60 || $fromUser) && $domain->isToBeWatchClosely()) {
             return true;
         }
 
         if (
             count(array_intersect($domain->getStatus(), ['auto renew period', 'client hold', 'server hold'])) > 0
-            && $updatedAtDiff->days >= 1
+            && $elapsedSeconds >= 86400
         ) {
             return true;
         }
 
         return false;
     }
-
-    /*
-       private function calculateDaysFromEvents(\DateTimeImmutable $now): ?int
-       {
-           $lastChangedEvent = $this->getEvents()->findFirst(fn (int $i, DomainEvent $e) => !$e->getDeleted() && EventAction::LastChanged->value === $e->getAction());
-           if (null === $lastChangedEvent) {
-               return null;
-           }
-
-           if ($this->isRedemptionPeriod()) {
-               return self::daysBetween($now, $lastChangedEvent->getDate()->add(new \DateInterval('P'.(30 + 5).'D')));
-           }
-           if ($this->isPendingDelete()) {
-               return self::daysBetween($now, $lastChangedEvent->getDate()->add(new \DateInterval('P'. 5 .'D')));
-           }
-
-           return null;
-       }
-       */
 
     private static function daysBetween(\DateTimeImmutable $start, \DateTimeImmutable $end): int
     {

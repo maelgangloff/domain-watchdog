@@ -45,7 +45,6 @@
     "runtime/frankenphp-symfony": "^0.2.0",
     "scienta/doctrine-json-functions": "^6.3",
     "symfony/asset": "7.4.*",
-    "symfony/asset-mapper": "7.4.*",
     "symfony/cache": "7.4.*",
     "symfony/console": "7.4.*",
     "symfony/discord-notifier": "7.4.*",
@@ -79,13 +78,11 @@
     "symfony/security-bundle": "7.4.*",
     "symfony/serializer": "7.4.*",
     "symfony/slack-notifier": "7.4.*",
-    "symfony/stimulus-bundle": "^2.18",
     "symfony/string": "7.4.*",
     "symfony/telegram-notifier": "7.4.*",
     "symfony/translation": "7.4.*",
     "symfony/twig-bundle": "7.4.*",
     "symfony/uid": "7.4.*",
-    "symfony/ux-turbo": "^2.18",
     "symfony/validator": "7.4.*",
     "symfony/web-link": "7.4.*",
     "symfony/webpack-encore-bundle": "^2.1",
@@ -126,8 +123,7 @@
   "scripts": {
     "auto-scripts": {
       "cache:clear": "symfony-cmd",
-      "assets:install %PUBLIC_DIR%": "symfony-cmd",
-      "importmap:install": "symfony-cmd"
+      "assets:install %PUBLIC_DIR%": "symfony-cmd"
     },
     "post-install-cmd": [
       "@auto-scripts"

@@ -18,17 +18,6 @@ class DomainRepository extends ServiceEntityRepository
         parent::__construct($registry, Domain::class);
     }
 
-    public function findByTld(string $tld): array
-    {
-        return $this->createQueryBuilder('d')
-                ->addSelect('events')
-                ->leftJoin('d.events', 'events')
-                ->where('d.tld = :dot')
-                ->setParameter('dot', $tld)
-                ->getQuery()
-                ->getResult();
-    }
-
     public function getActiveDomainCountByTld(): array
     {
         return $this->createQueryBuilder('d')
@@ -54,11 +43,20 @@ class DomainRepository extends ServiceEntityRepository
 
     public function getMyTrackedDomains(User $user): array
     {
-        return $this->createQueryBuilder('d')
-            ->join('d.watchlists', 'w')
-            ->where('w.user = :user')
-            ->setParameter('user', $user)
-            ->getQuery()
-            ->getResult();
+        $domains = [];
+
+        // One query per collection: joining all of them at once would multiply the rows
+        foreach (['events', 'domainStatuses', 'domainPurchases'] as $collection) {
+            $domains = $this->createQueryBuilder('d')
+                ->addSelect('c')
+                ->join('d.watchlists', 'w')
+                ->leftJoin('d.'.$collection, 'c')
+                ->where('w.user = :user')
+                ->setParameter('user', $user)
+                ->getQuery()
+                ->getResult();
+        }
+
+        return $domains;
     }
 }
