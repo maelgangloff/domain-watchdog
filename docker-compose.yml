@@ -75,6 +75,8 @@ services:
         image: valkey/valkey
         container_name: valkey
         restart: always
+        volumes:
+            - valkey_data:/data
 
 #  influxdb2:
 #    image: influxdb:2
@@ -96,3 +98,4 @@ volumes:
     epp_certificates:
     app_cache:
     database_data:
+    valkey_data:
