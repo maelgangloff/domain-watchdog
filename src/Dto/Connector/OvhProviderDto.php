@@ -13,6 +13,7 @@ final class OvhProviderDto extends DefaultProviderDto
     public string $appSecret;
 
     #[Assert\NotBlank]
+    #[Assert\Choice(['ovh-eu', 'ovh-us', 'ovh-ca'])] // The OVH library also accepts any URL
     public string $apiEndpoint;
 
     #[Assert\NotBlank]

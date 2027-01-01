@@ -74,6 +74,28 @@ final class ConnectorControllerTest extends ApiTestCase
         $this->assertResponseStatusCodeSame(Response::HTTP_BAD_REQUEST);
     }
 
+    public function testOvhEndpointCannotBeAnUrl(): void
+    {
+        $client = ConnectorControllerTest::createClientWithCredentials(ConnectorControllerTest::getToken(UserFactory::createOne()));
+        $response = $client->request('POST', '/api/connectors', ['json' => [
+            'authData' => [
+                'waiveRetractationPeriod' => true,
+                'acceptConditions' => true,
+                'ownerLegalAge' => true,
+                'appKey' => 'test',
+                'appSecret' => 'test',
+                'consumerKey' => 'test',
+                'pricingMode' => 'create-default',
+                'ovhSubsidiary' => 'FR',
+                'apiEndpoint' => 'http://127.0.0.1:1/',
+            ],
+            'provider' => 'ovh',
+        ]]);
+        $this->assertResponseStatusCodeSame(Response::HTTP_BAD_REQUEST);
+        // Rejected by the validation, not by a failed connection
+        $this->assertStringContainsString('apiEndpoint', $response->toArray(false)['detail']);
+    }
+
     public function testCreateConnectorValidAuthData(): void
     {
         $gandiToken = static::getContainer()->getParameter('gandi_pat_token');
