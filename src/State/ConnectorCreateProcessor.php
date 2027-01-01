@@ -66,10 +66,11 @@ readonly class ConnectorCreateProcessor implements ProcessorInterface
                 $pemPath = $directory.'client.pem';
                 $keyPath = $directory.'client.key';
 
-                $filesystem->mkdir($directory, 0755);
+                $filesystem->mkdir($directory, 0700);
                 $filesystem->dumpFile($pemPath, $authData['certificate_pem']);
                 $filesystem->dumpFile($keyPath, $authData['certificate_key']);
-                $data->setAuthData([...$authData, 'file_certificate_pem' => $pemPath, 'file_certificate_key' => $keyPath]);
+                $authData['file_certificate_pem'] = $pemPath;
+                $authData['file_certificate_key'] = $keyPath;
             }
 
             /** @var AbstractProvider $providerClient */

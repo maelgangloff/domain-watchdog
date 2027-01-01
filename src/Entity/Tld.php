@@ -7,6 +7,7 @@ use ApiPlatform\Metadata\ApiFilter;
 use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
 use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
 use App\Config\TldType;
 use App\Repository\TldRepository;
 use App\Service\RDAPService;
@@ -21,18 +22,18 @@ use Symfony\Component\Serializer\Attribute\Groups;
     operations: [
         new GetCollection(
             uriTemplate: '/tld',
-            openapiContext: [
-                'summary' => 'Retrieve the list of TLDs',
-                'description' => 'This endpoint allows you to retrieve the list of TLDs from a database. This list is based on information obtained from IANA and ICANN. It is possible to filter the query according to your criteria (TLD of a certain type, for example).',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Retrieve the list of TLDs',
+                description: 'This endpoint allows you to retrieve the list of TLDs from a database. This list is based on information obtained from IANA and ICANN. It is possible to filter the query according to your criteria (TLD of a certain type, for example).',
+            ),
             normalizationContext: ['groups' => ['tld:list']],
         ),
         new Get(
             uriTemplate: '/tld/{tld}',
-            openapiContext: [
-                'summary' => 'Retrieve a TLD',
-                'description' => 'This endpoint allows you to retrieve the details of a specific TLD (Top-Level Domain).',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Retrieve a TLD',
+                description: 'This endpoint allows you to retrieve the details of a specific TLD (Top-Level Domain).',
+            ),
             normalizationContext: ['groups' => ['tld:item']],
         ),
     ]

@@ -6,9 +6,10 @@ export const extractDetailsFromJCard = (e: { entity: Entity }): {
     organization?: string
 } => {
     if (e.entity.jCard.length === 0) return {fn: e.entity.handle}
-    const jCard = vCard.fromJSON(e.entity.jCard)
-    const fn = jCard.data.fn && !Array.isArray(jCard.data.fn) ? jCard.data.fn.valueOf() : undefined
-    const organization = jCard.data.org && !Array.isArray(jCard.data.org) ? jCard.data.org.valueOf() : undefined
+    const {data} = vCard.fromJSON(e.entity.jCard)
+    // The current value comes first, followed by the previous ones
+    const fn = [data.fn].flat()[0]?.valueOf()
+    const organization = [data.org].flat()[0]?.valueOf()
 
     return {fn, organization}
 }

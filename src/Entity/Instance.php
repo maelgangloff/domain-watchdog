@@ -4,6 +4,7 @@ namespace App\Entity;
 
 use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
+use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
 use App\Controller\InstanceController;
 
 #[ApiResource(
@@ -11,10 +12,10 @@ use App\Controller\InstanceController;
         new Get(
             uriTemplate: '/config',
             controller: InstanceController::class,
-            openapiContext: [
-                'summary' => 'Public configuration of the server',
-                'description' => 'This endpoint allows you to retrieve the public configuration of the Domain Watchdog API server. For example, you can retrieve the user authentication configuration.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Public configuration of the server',
+                description: 'This endpoint allows you to retrieve the public configuration of the Domain Watchdog API server. For example, you can retrieve the user authentication configuration.',
+            ),
             shortName: 'Configuration',
             read: false
         ),

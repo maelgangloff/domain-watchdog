@@ -1,10 +1,5 @@
 framework:
     rate_limiter:
-        authenticated_api:
-            policy: 'sliding_window'
-            limit: 25
-            interval: '1 day'
-
         username_ip_login:
             policy: token_bucket
             limit: 5

@@ -11,7 +11,9 @@ import {LinkCard} from '@astrojs/starlight/components';
 
 | Variable                       | Description                                             |           Défaut            |
 |--------------------------------|---------------------------------------------------------|:---------------------------:|
+| `APP_SECRET`                   | Clé secrète de l'instance (à remplacer)                 |                             |
 | `DATABASE_URL`                 | Lire la documentation Symfony                           |                             |
+| `SYMFONY_TRUSTED_PROXIES`      | Reverse proxys de confiance (IP des clients)            |                             |
 | `OUTGOING_IP`                  | IPv4 sortante, requise par certains fournisseurs        |                             |
 | `INFLUXDB_ENABLED`             | Activer la connexion avec InfluxDB                      |           `false`           |
 | `INFLUXDB_URL`                 | URL InfluxDB                                            |   `http://localhost:8086`   |

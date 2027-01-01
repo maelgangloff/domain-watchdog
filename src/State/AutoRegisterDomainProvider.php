@@ -12,22 +12,19 @@ use App\Exception\TldNotSupportedException;
 use App\Exception\UnknownRdapServerException;
 use App\Message\DetectDomainChange;
 use App\Repository\DomainRepository;
+use App\Service\RdapRateLimiter;
 use App\Service\RDAPService;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
 use Psr\Log\LoggerInterface;
 use Random\Randomizer;
 use Symfony\Bundle\SecurityBundle\Security;
-use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
-use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
-use Symfony\Component\HttpKernel\KernelInterface;
 use Symfony\Component\Lock\Key;
 use Symfony\Component\Lock\LockFactory;
 use Symfony\Component\Lock\SharedLockInterface;
 use Symfony\Component\Messenger\Exception\ExceptionInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
-use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Contracts\HttpClient\Exception\ClientExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\RedirectionExceptionInterface;
@@ -38,10 +35,7 @@ readonly class AutoRegisterDomainProvider implements ProviderInterface
 {
     public function __construct(
         private RDAPService $RDAPService,
-        private KernelInterface $kernel,
-        private ParameterBagInterface $parameterBag,
-        private RateLimiterFactory $userRdapRequestsLimiter,
-        private RateLimiterFactory $publicRdapRequestsLimiter,
+        private RdapRateLimiter $rdapRateLimiter,
         private Security $security,
         private LoggerInterface $logger,
         private DomainRepository $domainRepository,
@@ -102,14 +96,7 @@ readonly class AutoRegisterDomainProvider implements ProviderInterface
             return $domain->setExpiresInDays($this->RDAPService->getExpiresInDays($domain));
         }
 
-        if (false === $this->kernel->isDebug() && true === $this->parameterBag->get('limited_features')) {
-            $limiter = $user ? $this->userRdapRequestsLimiter->create($user->getUserIdentifier()) : $this->publicRdapRequestsLimiter->create($request->getClientIp());
-            $limit = $limiter->consume();
-
-            if (!$limit->isAccepted()) {
-                throw new TooManyRequestsHttpException($limit->getRetryAfter()->getTimestamp() - time());
-            }
-        }
+        $this->rdapRateLimiter->consume();
 
         $lock = $this->createDomainLock($idnDomain);
 

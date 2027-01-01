@@ -72,7 +72,17 @@ readonly class RegisterUserProcessor implements ProcessorInterface
 
         if (false === (bool) $this->parameterBag->get('registration_verify_email')) {
             $user->setVerifiedAt($user->getCreatedAt());
-        } else {
+        }
+
+        // The verification link contains the user id, which exists only once the user is saved. If the email fails, nothing is saved.
+        $this->em->wrapInTransaction(function () use ($user): void {
+            $this->em->persist($user);
+            $this->em->flush();
+
+            if (null !== $user->getVerifiedAt()) {
+                return;
+            }
+
             $email = $this->emailVerifier->sendEmailConfirmation('app_verify_email', $user,
                 (new TemplatedEmail())
                     ->from(new Address($this->mailerSenderEmail, $this->mailerSenderName))
@@ -87,10 +97,7 @@ readonly class RegisterUserProcessor implements ProcessorInterface
                 'username' => $user->getUserIdentifier(),
                 'signedUrl' => $signedUrl,
             ]);
-        }
-
-        $this->em->persist($user);
-        $this->em->flush();
+        });
 
         $this->logger->info('New user has registered', [
             'username' => $user->getUserIdentifier(),

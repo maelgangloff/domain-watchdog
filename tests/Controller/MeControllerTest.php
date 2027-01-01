@@ -25,6 +25,6 @@ final class MeControllerTest extends ApiTestCase
         $client->request('GET', '/api/me');
 
         $this->assertResponseIsSuccessful();
-        $this->assertMatchesResourceItemJsonSchema(User::class);
+        $this->assertMatchesResourceItemJsonSchema(User::class, format: 'json');
     }
 }

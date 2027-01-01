@@ -215,6 +215,12 @@ class DomainTest extends KernelTestCase
 
             // 9. no cases -> false
             [$now->modify('-1 hour'), false, false, false, 10, false, [], false],
+
+            // 10. watchClosely = true && more than a day (but a few minutes past the hour) -> true
+            [$now->modify('-1 day -5 minutes'), false, false, false, 5, true, [], true],
+
+            // 11. watchClosely = true && minutesDiff < 12 -> false
+            [$now->modify('-5 minutes'), false, false, false, 5, true, [], false],
         ];
     }
 

@@ -46,26 +46,25 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
 
     protected function assertAuthentication(): void
     {
-        $this->connect();
-        $this->eppClient->login();
+        try {
+            $this->connect();
+            $this->eppClient->request(new eppHelloRequest());
 
-        $this->eppClient->request(new eppHelloRequest());
-
-        $contacts = [new eppContactHandle($this->authData->domain->registrant, eppContactHandle::CONTACT_TYPE_REGISTRANT)];
-        foreach ($this->authData->domain->contacts as $role => $roid) {
-            $contacts[] = new eppContactHandle($roid, $role);
-        }
-
-        /** @var eppCheckContactResponse $resp */
-        $resp = $this->eppClient->request(new eppCheckContactRequest($contacts));
-        foreach ($resp->getCheckedContacts() as $contact => $available) {
-            if ($available) {
-                throw EppContactIsAvailableException::fromContact($contact);
+            $contacts = [new eppContactHandle($this->authData->domain->registrant, eppContactHandle::CONTACT_TYPE_REGISTRANT)];
+            foreach ($this->authData->domain->contacts as $role => $roid) {
+                $contacts[] = new eppContactHandle($roid, $role);
             }
-        }
 
-        $this->eppClient->logout();
-        $this->eppClient->disconnect();
+            /** @var eppCheckContactResponse $resp */
+            $resp = $this->eppClient->request(new eppCheckContactRequest($contacts));
+            foreach ($resp->getCheckedContacts() as $contact => $available) {
+                if ($available) {
+                    throw EppContactIsAvailableException::fromContact($contact);
+                }
+            }
+        } finally {
+            $this->disconnect();
+        }
     }
 
     /**
@@ -73,8 +72,6 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
      */
     public function orderDomain(Domain $domain, bool $dryRun): void
     {
-        $this->connect();
-
         $d = new eppDomain($domain->getLdhName());
         $d->setRegistrant($this->authData->domain->registrant);
         $d->setPeriodUnit($this->authData->domain->unit);
@@ -85,12 +82,14 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
             $d->addContact(new eppContactHandle($contact, $type));
         }
 
-        if (!$dryRun) {
-            $this->eppClient->request(new eppCreateDomainRequest($d));
+        try {
+            $this->connect();
+            if (!$dryRun) {
+                $this->eppClient->request(new eppCreateDomainRequest($d));
+            }
+        } finally {
+            $this->disconnect();
         }
-
-        $this->eppClient->logout();
-        $this->disconnect();
     }
 
     /**
@@ -129,24 +128,19 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
      */
     public function checkDomains(string ...$domains): array
     {
-        $this->connect();
-        $this->eppClient->login();
+        try {
+            $this->connect();
 
-        $check = new eppCheckDomainRequest($domains);
+            /** @var eppCheckDomainResponse $response */
+            $response = $this->eppClient->request(new eppCheckDomainRequest($domains));
 
-        /** @var eppCheckDomainResponse $response */
-        $response = $this->eppClient->request($check);
-        $checkedDomains = $response->getCheckedDomains();
-
-        $return = array_map(
-            fn (array $d) => $d['domainname'],
-            array_filter($checkedDomains, fn (array $d) => true === $d['available'])
-        );
-
-        $this->eppClient->logout();
-        $this->eppClient->disconnect();
-
-        return $return;
+            return array_map(
+                fn (array $d) => $d['domainname'],
+                array_filter($response->getCheckedDomains(), fn (array $d) => true === $d['available'])
+            );
+        } finally {
+            $this->disconnect();
+        }
     }
 
     /**
@@ -156,9 +150,8 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
      */
     private function connect(): void
     {
-        if ($this->eppClient && $this->eppClient->isConnected()) {
-            return;
-        }
+        // This service is shared: a session must never be reused, it may belong to another user
+        $this->disconnect();
 
         $url = parse_url($this->authData->hostname);
         if (!isset($url['scheme'], $url['host'])) {
@@ -197,13 +190,21 @@ class EppClientProvider extends AbstractProvider implements CheckDomainProviderI
         $conn->setExtensions($this->authData->extURI);
         $conn->setServices($this->authData->objURI);
 
-        $conn->connect();
         $this->eppClient = $conn;
+        if (!$conn->connect() || !$conn->login()) {
+            throw new eppException('Unable to log in to the EPP server');
+        }
     }
 
     private function disconnect(): void
     {
+        try {
+            $this->eppClient?->logout();
+        } catch (\Throwable) {
+            // The result of the operation is already known, a failed logout must not hide it
+        }
         $this->eppClient?->disconnect();
+        $this->eppClient = null;
     }
 
     public function __destruct()
