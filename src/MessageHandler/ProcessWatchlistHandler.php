@@ -58,6 +58,10 @@ final readonly class ProcessWatchlistHandler
 
         $domains = $this->domainRepository->getWatchlistDomains($watchlist);
 
+        if ([] === $domains) {
+            return;
+        }
+
         foreach ($domains as $domain) {
             if (!$this->RDAPService->isToBeUpdated($domain, false, null !== $watchlist->getConnector())) {
                 continue;
@@ -80,9 +84,11 @@ final readonly class ProcessWatchlistHandler
                 $this->logger->warning('Unable to check domain names availability with this connector', [
                     'connector' => $connector->getId(),
                     'ldhName' => $domainList,
+                    'exception' => $exception,
                 ]);
 
-                throw $exception;
+                // Checked again in 5 minutes
+                return;
             }
 
             // The provider is chosen by the user, so its answer only triggers an order for this Watchlist
