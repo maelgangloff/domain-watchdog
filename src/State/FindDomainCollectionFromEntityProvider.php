@@ -5,6 +5,7 @@ namespace App\State;
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\ProviderInterface;
 use App\Repository\DomainRepository;
+use App\Service\RdapRateLimiter;
 use App\Service\RDAPService;
 use Doctrine\ORM\Query\Expr\Join;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -15,6 +16,7 @@ readonly class FindDomainCollectionFromEntityProvider implements ProviderInterfa
     public function __construct(
         private RequestStack $requestStack,
         private DomainRepository $domainRepository,
+        private RdapRateLimiter $rdapRateLimiter,
     ) {
     }
 
@@ -43,6 +45,8 @@ readonly class FindDomainCollectionFromEntityProvider implements ProviderInterfa
                 throw new BadRequestHttpException('Forbidden search term');
             }
         }
+
+        $this->rdapRateLimiter->consume();
 
         $qb = $this->domainRepository->createQueryBuilder('d')
             ->select('DISTINCT d')

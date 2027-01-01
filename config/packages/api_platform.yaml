@@ -24,10 +24,12 @@ api_platform:
         cache_headers:
             vary: [ 'Content-Type', 'Authorization', 'Origin' ]
         pagination_client_items_per_page: true
+        pagination_maximum_items_per_page: null
         extra_properties:
             standard_put: true
-            rfc_7807_compliant_errors: true
-    keep_legacy_inflector: false
+    serializer:
+        # The frontend relies on the hydra: prefix
+        hydra_prefix: true
     use_symfony_listeners: true
     show_webby: false
     swagger:
@@ -36,10 +38,9 @@ api_platform:
                 name: Authorization
                 type: header
     exception_to_status:
-        # The 4 following handlers are registered by default, keep those lines to prevent unexpected side effects
+        # The 3 following handlers are registered by default, keep those lines to prevent unexpected side effects
         Symfony\Component\Serializer\Exception\ExceptionInterface: 400 # Use a raw status code (recommended)
-        ApiPlatform\Exception\InvalidArgumentException: !php/const Symfony\Component\HttpFoundation\Response::HTTP_BAD_REQUEST
-        ApiPlatform\ParameterValidator\Exception\ValidationExceptionInterface: 400
+        ApiPlatform\Metadata\Exception\InvalidArgumentException: !php/const Symfony\Component\HttpFoundation\Response::HTTP_BAD_REQUEST
         Doctrine\ORM\OptimisticLockException: 409
 
         # Validation exception

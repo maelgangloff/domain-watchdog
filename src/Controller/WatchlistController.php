@@ -47,7 +47,7 @@ class WatchlistController extends AbstractController
     public function getWatchlistCalendar(string $token): Response
     {
         /** @var Watchlist $watchlist */
-        $watchlist = $this->watchlistRepository->findOneBy(['token' => $token]);
+        $watchlist = $this->watchlistRepository->findOneBy(['token' => $token]) ?? throw $this->createNotFoundException();
 
         $calendar = new Calendar();
 
@@ -61,7 +61,7 @@ class WatchlistController extends AbstractController
         $calendarResponse = (new CalendarFactory())->createCalendar($calendar);
         $calendarName = $watchlist->getName();
         if (null !== $calendarName) {
-            $calendarResponse->withProperty(new Property('X-WR-CALNAME', new TextValue($calendarName)));
+            $calendarResponse = $calendarResponse->withProperty(new Property('X-WR-CALNAME', new TextValue($calendarName)));
         }
 
         return new Response($calendarResponse, Response::HTTP_OK, [
@@ -83,7 +83,7 @@ class WatchlistController extends AbstractController
     public function getWatchlistRssEventsFeed(string $token, Request $request): Response
     {
         /** @var Watchlist $watchlist */
-        $watchlist = $this->watchlistRepository->findOneBy(['token' => $token]);
+        $watchlist = $this->watchlistRepository->findOneBy(['token' => $token]) ?? throw $this->createNotFoundException();
 
         $feed = (new Feed())
             ->setLanguage('en')
@@ -121,7 +121,7 @@ class WatchlistController extends AbstractController
     public function getWatchlistRssStatusFeed(string $token, Request $request): Response
     {
         /** @var Watchlist $watchlist */
-        $watchlist = $this->watchlistRepository->findOneBy(['token' => $token]);
+        $watchlist = $this->watchlistRepository->findOneBy(['token' => $token]) ?? throw $this->createNotFoundException();
 
         $feed = (new Feed())
             ->setLanguage('en')

@@ -69,8 +69,8 @@ class StatisticsController extends AbstractController
             $this->pool->save($item);
 
             return $value;
-        } else {
-            return $item->get();
         }
+
+        return $item->get();
     }
 }

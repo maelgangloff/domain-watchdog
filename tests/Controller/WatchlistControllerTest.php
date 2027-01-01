@@ -63,4 +63,26 @@ final class WatchlistControllerTest extends ApiTestCase
         $this->assertResponseIsSuccessful();
         $this->assertResponseHeaderSame('content-type', 'application/atom+xml; charset=utf-8');
     }
+
+    /**
+     * The parent of "com" is the root TLD, whose identifier is ".".
+     */
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testRootTldIsSerialized(): void
+    {
+        $client = WatchlistUpdateProcessorTest::createUserAndWatchlist(null, ['/api/domains/com']);
+        $this->assertResponseStatusCodeSame(201);
+
+        $data = $client->request('GET', '/api/domains/com')->toArray();
+        $this->assertSame('/api/tld/%2E', $data['tld']['@id']);
+        $this->assertSame('.', $data['tld']['tld']);
+
+        foreach (['/api/watchlists', '/api/tracked'] as $url) {
+            $data = $client->request('GET', $url)->toArray();
+            $this->assertCount(1, $data['hydra:member']);
+        }
+
+        $data = $client->request('GET', '/api/tld?type=root')->toArray();
+        $this->assertSame('/api/tld/%2E', $data['hydra:member'][0]['@id']);
+    }
 }

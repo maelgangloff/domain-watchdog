@@ -35,6 +35,11 @@ Now, it's your turn to create a Watchlist!
 In addition to emails, notifications can be sent to one or more webhooks (Slack, Mattermost, Discord, ntfy, etc.).
 A test notification is sent each time the Watchlist is saved: if a webhook cannot be reached, the Watchlist is not saved.
 
+Two services take specific options in their DSN:
+
+- **Zulip**: `zulip://EMAIL:TOKEN@HOST?channel=CHANNEL&topic=TOPIC`. The topic is optional (`Domain Watchdog` by default).
+- **Engagespot**: `engagespot://API_KEY@default?campaign_name=CAMPAIGN&to=USER`. The `to` option is required and accepts several identifiers separated by commas.
+
 :::caution
 For security reasons, a webhook must be reachable at a public IP address. Services hosted on a private network
 (`localhost`, `192.168.0.0/16`, Docker network, etc.) are blocked, and there is no setting to allow them.

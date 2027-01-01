@@ -46,7 +46,7 @@ class RDAPServiceTest extends KernelTestCase
     #[Depends('testUpdateRdapServers')]
     public function testRegisterDomainByTld(): void
     {
-        self::$RDAPService->registerDomains(['arpa']);
+        self::$RDAPService->registerDomain('arpa');
 
         $rdapServerRepository = static::$entityManager->getRepository(RdapServer::class);
         $rdapServerList = $rdapServerRepository->findBy(['tld' => array_map(

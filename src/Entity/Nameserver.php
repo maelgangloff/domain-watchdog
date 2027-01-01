@@ -4,6 +4,7 @@ namespace App\Entity;
 
 use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\Get;
+use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
 use App\Repository\NameserverRepository;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
@@ -16,10 +17,10 @@ use Symfony\Component\Serializer\Attribute\SerializedName;
     operations: [
         new Get(
             uriTemplate: '/nameservers/{ldhName}',
-            openapiContext: [
-                'summary' => 'Retrieve a DNS server',
-                'description' => 'This endpoint allows you to retrieve details of a DNS server. Currently, it is not possible to list the domain names associated with a DNS server via this API.',
-            ],
+            openapi: new OpenApiOperation(
+                summary: 'Retrieve a DNS server',
+                description: 'This endpoint allows you to retrieve details of a DNS server. Currently, it is not possible to list the domain names associated with a DNS server via this API.',
+            ),
             normalizationContext: [
                 'groups' => [
                     'nameserver:item',

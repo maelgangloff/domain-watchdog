@@ -59,6 +59,31 @@ final class ChatNotificationServiceTest extends TestCase
         $this->assertSame(1, $mockClient->getRequestsCount());
     }
 
+    #[DataProvider('dsnWithOptionsProvider')]
+    public function testDsnOptionsAreSentToTheWebhook(string $dsn, string $response, string $expectedBody): void
+    {
+        $mockResponse = new MockResponse($response);
+        $watchlist = (new Watchlist())->setWebhookDsn([$dsn]);
+
+        (new ChatNotificationService(new MockHttpClient($mockResponse)))->sendChatNotification($watchlist, new TestChatNotification());
+
+        $this->assertStringContainsString($expectedBody, $mockResponse->getRequestOptions()['body']);
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function dsnWithOptionsProvider(): iterable
+    {
+        $zulip = 'zulip://email:token@1.1.1.1?channel=test';
+        yield 'zulip default topic' => [$zulip, '{"id":"1"}', 'topic=Domain+Watchdog'];
+        yield 'zulip custom topic' => [$zulip.'&topic=domains', '{"id":"1"}', 'topic=domains'];
+
+        $engagespot = 'engagespot://key@1.1.1.1?campaign_name=test';
+        yield 'engagespot recipient' => [$engagespot.'&to=user1', '{"status":"ok"}', '"identifiers":["user1"]'];
+        yield 'engagespot recipients' => [$engagespot.'&to=user1,user2', '{"status":"ok"}', '"identifiers":["user1","user2"]'];
+    }
+
     public function testBackgroundNotificationFailureIsNotFatal(): void
     {
         $service = new ChatNotificationService(new MockHttpClient(new MockResponse('{"id":"1"}')));
@@ -110,6 +135,10 @@ final class ChatNotificationServiceTest extends TestCase
         yield 'ntfy loopback ipv6' => ['ntfy://[::1]:8080/test?ssl=false'];
         yield 'ntfy plain http' => ['ntfy://127.0.0.1:8080/test?secureHttp=off'];
         yield 'ntfy carrier-grade nat' => ['ntfy://100.100.100.200/test'];
+        yield 'ntfy ietf protocol assignments' => ['ntfy://192.0.0.192/latest/?ssl=false'];
+        yield 'ntfy multicast' => ['ntfy://224.0.0.1/test'];
+        yield 'ntfy multicast ipv6' => ['ntfy://[ff02::1]/test'];
+        yield 'ntfy ipv4-mapped ipv6' => ['ntfy://[::ffff:127.0.0.1]/test'];
         yield 'ntfy localhost' => ['ntfy://localhost:8080/test'];
         yield 'discord loopback' => ['discord://token@127.0.0.1?webhook_id=1'];
         yield 'googlechat loopback' => ['googlechat://key:token@127.0.0.1/space'];
@@ -119,6 +148,8 @@ final class ChatNotificationServiceTest extends TestCase
         yield 'pushover loopback' => ['pushover://user:token@127.0.0.1'];
         yield 'mattermost loopback' => ['mattermost://token@127.0.0.1:8065/hooks/abc?channel=test'];
         yield 'rocketchat loopback' => ['rocketchat://token@127.0.0.1:3000?channel=test'];
+        yield 'zulip loopback' => ['zulip://email:token@127.0.0.1?channel=test'];
+        yield 'engagespot loopback' => ['engagespot://key@127.0.0.1?campaign_name=test&to=user'];
     }
 
     /**

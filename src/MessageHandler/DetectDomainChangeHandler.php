@@ -11,6 +11,7 @@ use App\Entity\DomainPurchaseFailure;
 use App\Entity\DomainStatus;
 use App\Entity\Watchlist;
 use App\Message\DetectDomainChange;
+use App\Notifier\DomainDeletedNotification;
 use App\Notifier\DomainStatusUpdateNotification;
 use App\Notifier\DomainUpdateNotification;
 use App\Repository\DomainEventRepository;
@@ -60,11 +61,30 @@ final readonly class DetectDomainChangeHandler
      */
     public function __invoke(DetectDomainChange $message): void
     {
-        /** @var Watchlist $watchlist */
+        /** @var ?Watchlist $watchlist */
         $watchlist = $this->watchlistRepository->findOneBy(['token' => $message->watchlistToken]);
+
+        // The Watchlist may have been removed or disabled since the message was sent
+        if (!$watchlist?->isEnabled()) {
+            return;
+        }
+
         /** @var Domain $domain */
         $domain = $this->domainRepository->findOneBy(['ldhName' => $message->ldhName]);
         $recipient = new Recipient($watchlist->getUser()->getEmail());
+
+        if ($message->deleted) {
+            $this->logger->info('Domain has been deleted from WHOIS: a notification is sent to user', [
+                'ldhName' => $message->ldhName,
+                'username' => $watchlist->getUser()->getUserIdentifier(),
+            ]);
+
+            $notification = new DomainDeletedNotification($this->sender, $domain);
+            $this->mailer->send($notification->asEmailMessage($recipient)->getMessage());
+            $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
+
+            return;
+        }
 
         /*
          * For each new event whose date is after the domain name update date (before the current domain name update)

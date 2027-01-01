@@ -16,9 +16,15 @@ services:
             MESSENGER_RDAP_HIGH_TRANSPORT_DSN: redis://valkey:6379/messages-rdap-high
             LOCK_DSN: redis://valkey:6379
             HTTP_SECURE_COOKIE: true # Change to "false" if you are using HTTP
+            # The reverse proxy in front of this container is trusted to give the IP address of the visitors
+            SYMFONY_TRUSTED_PROXIES: ${SYMFONY_TRUSTED_PROXIES:-private_ranges}
+            SYMFONY_TRUSTED_HEADERS: ${SYMFONY_TRUSTED_HEADERS:-x-forwarded-for,x-forwarded-proto}
         volumes:
             - caddy_data:/data
             - caddy_config:/config
+            - jwt_keys:/app/config/jwt
+            - epp_certificates:/app/var/epp-certificates
+            - app_cache:/app/var/cache/prod/pools/app
             - ./public/content:/app/public/content
         ports:
             - "127.0.0.1:8080:80"
@@ -40,6 +46,9 @@ services:
             MESSENGER_RDAP_LOW_TRANSPORT_DSN: redis://valkey:6379/messages-rdap-low
             MESSENGER_RDAP_HIGH_TRANSPORT_DSN: redis://valkey:6379/messages-rdap-high
             MESSENGER_CONSUMER_NAME: worker
+        volumes:
+            - epp_certificates:/app/var/epp-certificates
+            - app_cache:/app/var/cache/prod/pools/app
         depends_on:
             - database
         healthcheck:
@@ -83,4 +92,7 @@ services:
 volumes:
     caddy_data:
     caddy_config:
+    jwt_keys:
+    epp_certificates:
+    app_cache:
     database_data:

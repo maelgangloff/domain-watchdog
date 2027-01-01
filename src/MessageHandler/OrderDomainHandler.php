@@ -63,20 +63,27 @@ final readonly class OrderDomainHandler
      */
     public function __invoke(OrderDomain $message): void
     {
-        /** @var Watchlist $watchlist */
+        /** @var ?Watchlist $watchlist */
         $watchlist = $this->watchlistRepository->findOneBy(['token' => $message->watchlistToken]);
+
+        // The Watchlist may have been removed or disabled since the message was sent
+        if (!$watchlist?->isEnabled()) {
+            return;
+        }
+
         /** @var Domain $domain */
         $domain = $this->domainRepository->findOneBy(['ldhName' => $message->ldhName]);
 
         $connector = $watchlist->getConnector();
 
         /*
-         * We make sure that the domain name is marked absent from WHOIS in the database before continuing.
+         * We make sure that the domain name is marked absent from WHOIS in the database before continuing,
+         * unless the provider itself has just confirmed that it is available.
          * A connector must also be associated with the Watchlist to allow the purchase of the domain name.
          * Otherwise, we do nothing.
          */
 
-        if (null === $connector || !$domain->getDeleted()) {
+        if (null === $connector || (!$domain->getDeleted() && !$message->confirmedAvailable)) {
             return;
         }
 
@@ -93,6 +100,17 @@ final readonly class OrderDomainHandler
                 'ldhName' => $message->ldhName,
                 'provider' => $connector->getProvider()->value,
             ]);
+
+            return;
+        }
+
+        // Checked under the lock: the domain name must not be ordered twice for the same release
+        if (null !== $this->domainPurchaseSuccessRepository->findOneBy([
+            'domain' => $domain,
+            'connector' => $connector,
+            'domainUpdatedAt' => $message->updatedAt,
+        ])) {
+            $lock->release();
 
             return;
         }
@@ -122,44 +140,9 @@ final readonly class OrderDomainHandler
             $connectorProvider->authenticate($connector->getAuthData());
 
             $connectorProvider->orderDomain($domain, $this->kernel->isDebug());
-
-            /*
-             * If the purchase was successful, the statistics are updated and a success message is sent to the user.
-             */
-            $this->logger->notice('Watchlist is linked to connector : a purchase was successfully made for this domain name', [
-                'watchlist' => $message->watchlistToken,
-                'connector' => $connector->getId(),
-                'ldhName' => $message->ldhName,
-                'provider' => $connector->getProvider()->value,
-            ]);
-
-            if ($this->influxdbEnabled) {
-                $this->influxdbService->addDomainOrderPoint($connector, $domain, true);
-            }
-            $notification = (new DomainOrderNotification($this->sender, $domain, $connector));
-            $this->mailer->send($notification->asEmailMessage(new Recipient($watchlist->getUser()->getEmail()))->getMessage());
-            $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
-
-            $domainPurchase = $this->domainPurchaseSuccessRepository->findOneBy([
-                'domain' => $domain,
-                'connector' => $connector,
-                'domainUpdatedAt' => $message->updatedAt,
-                'user' => $watchlist->getUser(),
-            ]);
-
-            if (null === $domainPurchase) {
-                $this->em->persist((new DomainPurchaseSuccess())
-                    ->setDomain($domain)
-                    ->setConnector($connector)
-                    ->setConnectorProvider($connector->getProvider())
-                    ->setDomainOrderedAt(new \DateTimeImmutable())
-                    ->setUser($watchlist->getUser())
-                    ->setDomainDeletedAt($domain->getUpdatedAt())
-                    ->setDomainUpdatedAt($message->updatedAt));
-            }
-
-            $this->em->flush();
         } catch (\Throwable $exception) {
+            $lock->release();
+
             /*
              * The purchase was not successful (for several possible reasons that we have not determined).
              * The user is informed and the exception is raised, which may allow you to try again.
@@ -180,9 +163,50 @@ final readonly class OrderDomainHandler
 
             $this->updateDomainPurchaseFailure($domain, $connector, $message, $exception);
 
-            $lock->release();
-
             throw $exception;
+        }
+
+        /*
+         * The purchase was successful. From here nothing is rethrown: a retry of this message would order the domain name again.
+         */
+        $this->logger->notice('Watchlist is linked to connector : a purchase was successfully made for this domain name', [
+            'watchlist' => $message->watchlistToken,
+            'connector' => $connector->getId(),
+            'ldhName' => $message->ldhName,
+            'provider' => $connector->getProvider()->value,
+        ]);
+
+        try {
+            $this->em->persist((new DomainPurchaseSuccess())
+                ->setDomain($domain)
+                ->setConnector($connector)
+                ->setConnectorProvider($connector->getProvider())
+                ->setDomainOrderedAt(new \DateTimeImmutable())
+                ->setUser($watchlist->getUser())
+                ->setDomainDeletedAt($domain->getUpdatedAt())
+                ->setDomainUpdatedAt($message->updatedAt));
+            $this->em->flush();
+        } catch (\Throwable $exception) {
+            $this->logger->critical('The domain name was purchased but the purchase could not be saved', [
+                'connector' => $connector->getId(),
+                'ldhName' => $message->ldhName,
+                'exception' => $exception,
+            ]);
+        }
+
+        try {
+            if ($this->influxdbEnabled) {
+                $this->influxdbService->addDomainOrderPoint($connector, $domain, true);
+            }
+            $notification = (new DomainOrderNotification($this->sender, $domain, $connector));
+            $this->mailer->send($notification->asEmailMessage(new Recipient($watchlist->getUser()->getEmail()))->getMessage());
+            $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
+        } catch (\Throwable $exception) {
+            $this->logger->error('The domain name was purchased but the user could not be notified', [
+                'connector' => $connector->getId(),
+                'ldhName' => $message->ldhName,
+                'exception' => $exception,
+            ]);
         }
     }
 

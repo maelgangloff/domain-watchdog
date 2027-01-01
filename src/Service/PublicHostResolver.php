@@ -8,24 +8,22 @@ use Symfony\Component\HttpFoundation\IpUtils;
 /**
  * Resolves user-supplied hosts while preventing access to the internal network (SSRF).
  *
+ * NoPrivateNetworkHttpClient must be used for HTTP requests, along with FORBIDDEN_SUBNETS. This class is intended for
+ * the protocols it does not support, such as EPP.
+ *
  * Callers must connect to the returned IP address, not to the host name: resolving the name
  * a second time would allow the DNS answer to change after the check (DNS rebinding).
  */
 class PublicHostResolver
 {
+    /**
+     * The subnets listed by Symfony, and those it does not include although they are not public hosts.
+     */
     public const array FORBIDDEN_SUBNETS = [
         ...IpUtils::PRIVATE_SUBNETS,
-        '100.64.0.0/10',  // RFC6598 (Carrier-grade NAT, also used by some cloud metadata services)
-        '192.0.0.0/24',   // RFC6890 (IETF protocol assignments)
-        '198.18.0.0/15',  // RFC2544 (Benchmarking)
-        '224.0.0.0/4',    // RFC5771 (Multicast)
-        '::/96',          // RFC4291 (IPv4-compatible addresses)
-        '64:ff9b::/96',   // RFC6052 (NAT64)
-        '64:ff9b:1::/48', // RFC8215 (Local-use NAT64)
-        '2001::/32',      // RFC4380 (Teredo)
-        '2002::/16',      // RFC3056 (6to4)
-        'fec0::/10',      // RFC3879 (Site-local)
-        'ff00::/8',       // RFC4291 (Multicast)
+        '192.0.0.0/24', // RFC6890 (IETF protocol assignments, also used by some cloud metadata services)
+        '224.0.0.0/4',  // RFC5771 (Multicast)
+        'ff00::/8',     // RFC4291 (Multicast)
     ];
 
     /**

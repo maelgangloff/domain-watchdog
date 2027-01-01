@@ -6,6 +6,8 @@ use ApiPlatform\Doctrine\Orm\Filter\SearchFilter;
 use ApiPlatform\Metadata\ApiFilter;
 use ApiPlatform\Metadata\ApiResource;
 use ApiPlatform\Metadata\GetCollection;
+use ApiPlatform\OpenApi\Model\Operation as OpenApiOperation;
+use ApiPlatform\OpenApi\Model\Parameter as OpenApiParameter;
 use App\Config\RegistrarStatus;
 use App\Repository\IcannAccreditationRepository;
 use Doctrine\Common\Collections\ArrayCollection;
@@ -18,27 +20,27 @@ use Symfony\Component\Serializer\Attribute\Groups;
     operations: [
         new GetCollection(
             uriTemplate: '/icann-accreditations',
-            openapiContext: [
-                'summary' => 'Retrieve ICANN accreditations',
-                'description' => 'This endpoint allows you to list the accreditations of registrars issued by ICANN. It is also possible to search to retrieve only currently valid accreditations.',
-                'parameters' => [
-                    [
-                        'name' => 'status',
-                        'in' => 'query',
-                        'required' => true,
-                        'schema' => [
+            openapi: new OpenApiOperation(
+                summary: 'Retrieve ICANN accreditations',
+                description: 'This endpoint allows you to list the accreditations of registrars issued by ICANN. It is also possible to search to retrieve only currently valid accreditations.',
+                parameters: [
+                    new OpenApiParameter(
+                        name: 'status',
+                        in: 'query',
+                        required: true,
+                        schema: [
                             'type' => 'array',
                             'items' => [
                                 'type' => 'string',
                                 'enum' => ['Accredited', 'Terminated', 'Reserved'],
                             ],
                         ],
-                        'style' => 'form',
-                        'explode' => true,
-                        'description' => 'Filter by ICANN accreditation status',
-                    ],
+                        style: 'form',
+                        explode: true,
+                        description: 'Filter by ICANN accreditation status',
+                    ),
                 ],
-            ],
+            ),
             shortName: 'ICANN Accreditation',
             description: 'ICANN Registrar IDs list',
             normalizationContext: ['groups' => ['icann:list']]
