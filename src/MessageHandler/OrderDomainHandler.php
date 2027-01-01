@@ -2,14 +2,11 @@
 
 namespace App\MessageHandler;
 
-use App\Config\DomainPurchaseFailureReason;
-use App\Entity\Connector;
 use App\Entity\Domain;
-use App\Entity\DomainPurchaseFailure;
 use App\Entity\DomainPurchaseSuccess;
 use App\Entity\Watchlist;
+use App\EventListener\OrderDomainFailureListener;
 use App\Message\OrderDomain;
-use App\Notifier\DomainOrderErrorNotification;
 use App\Notifier\DomainOrderNotification;
 use App\Repository\DomainPurchaseSuccessRepository;
 use App\Repository\DomainRepository;
@@ -17,7 +14,6 @@ use App\Repository\WatchlistRepository;
 use App\Service\ChatNotificationService;
 use App\Service\InfluxdbService;
 use App\Service\Provider\AbstractProvider;
-use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -145,9 +141,11 @@ final readonly class OrderDomainHandler
 
             /*
              * The purchase was not successful (for several possible reasons that we have not determined).
-             * The user is informed and the exception is raised, which may allow you to try again.
+             * The exception is raised to try again. The user is informed once all the attempts have failed.
+             *
+             * @see OrderDomainFailureListener
              */
-            $this->logger->warning('Unable to complete purchase : an error message is sent to the user', [
+            $this->logger->warning('Unable to complete purchase', [
                 'watchlist' => $message->watchlistToken,
                 'connector' => $connector->getId(),
                 'ldhName' => $message->ldhName,
@@ -157,11 +155,6 @@ final readonly class OrderDomainHandler
             if ($this->influxdbEnabled) {
                 $this->influxdbService->addDomainOrderPoint($connector, $domain, false);
             }
-            $notification = (new DomainOrderErrorNotification($this->sender, $domain));
-            $this->mailer->send($notification->asEmailMessage(new Recipient($watchlist->getUser()->getEmail()))->getMessage());
-            $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
-
-            $this->updateDomainPurchaseFailure($domain, $connector, $message, $exception);
 
             throw $exception;
         }
@@ -207,25 +200,6 @@ final readonly class OrderDomainHandler
                 'ldhName' => $message->ldhName,
                 'exception' => $exception,
             ]);
-        }
-    }
-
-    private function updateDomainPurchaseFailure(Domain $domain, Connector $connector, OrderDomain $message, \Throwable $throwable): void
-    {
-        $this->em->persist((new DomainPurchaseFailure())
-            ->setDomain($domain)
-            ->setExceptionClass($throwable::class)
-            ->setExceptionMessage(substr($throwable->getMessage(), 0, 255))
-            ->setConnector($connector)
-            ->setReason(DomainPurchaseFailureReason::Exception)
-            ->setConnectorProvider($connector->getProvider())
-            ->setUser($connector->getUser())
-            ->setDomainDeletedAt($domain->getUpdatedAt())
-            ->setDomainUpdatedAt($message->updatedAt));
-
-        try {
-            $this->em->flush();
-        } catch (UniqueConstraintViolationException) {
         }
     }
 }

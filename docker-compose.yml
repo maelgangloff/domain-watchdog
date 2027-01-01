@@ -35,7 +35,7 @@ services:
         image: maelgangloff/domain-watchdog:latest
         container_name: domainwatchdog_worker
         restart: always
-        command: php /app/bin/console messenger:consume --all --time-limit=3600 -vvv
+        command: php /app/bin/console messenger:consume --all --exclude-receivers=failed --time-limit=3600 -vvv
         env_file:
             - .env.local
         environment:

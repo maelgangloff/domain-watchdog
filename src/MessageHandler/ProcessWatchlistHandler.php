@@ -7,6 +7,7 @@ use App\Entity\Watchlist;
 use App\Message\OrderDomain;
 use App\Message\ProcessWatchlist;
 use App\Message\UpdateDomain;
+use App\Repository\DomainRepository;
 use App\Repository\WatchlistRepository;
 use App\Service\Provider\AbstractProvider;
 use App\Service\Provider\CheckDomainProviderInterface;
@@ -24,6 +25,7 @@ final readonly class ProcessWatchlistHandler
         private RDAPService $RDAPService,
         private MessageBusInterface $bus,
         private WatchlistRepository $watchlistRepository,
+        private DomainRepository $domainRepository,
         private LoggerInterface $logger,
         #[Autowire(service: 'service_container')]
         private ContainerInterface $locator,
@@ -54,8 +56,13 @@ final readonly class ProcessWatchlistHandler
          * - has specific statuses that suggest there is a dispute between the registrant and the registrar AND was updated more than a day ago
          */
 
-        /** @var Domain $domain */
-        foreach ($watchlist->getDomains()->filter(fn ($domain) => $this->RDAPService->isToBeUpdated($domain, false, null !== $watchlist->getConnector())) as $domain) {
+        $domains = $this->domainRepository->getWatchlistDomains($watchlist);
+
+        foreach ($domains as $domain) {
+            if (!$this->RDAPService->isToBeUpdated($domain, false, null !== $watchlist->getConnector())) {
+                continue;
+            }
+
             $this->bus->dispatch(new UpdateDomain($domain->getLdhName(), $watchlist->getToken(), false));
         }
 
@@ -64,11 +71,11 @@ final readonly class ProcessWatchlistHandler
 
         if ($connectorProvider instanceof CheckDomainProviderInterface) {
             $connector = $watchlist->getConnector();
-            $domainList = $watchlist->getDomains()->map(fn (Domain $d) => $d->getLdhName())->toArray();
+            $domainList = array_map(fn (Domain $d) => $d->getLdhName(), $domains);
 
             try {
                 $connectorProvider->authenticate($connector->getAuthData());
-                $checkedDomains = $connectorProvider->checkDomains(...array_values($domainList));
+                $checkedDomains = $connectorProvider->checkDomains(...$domainList);
             } catch (\Throwable $exception) {
                 $this->logger->warning('Unable to check domain names availability with this connector', [
                     'connector' => $connector->getId(),
@@ -79,7 +86,7 @@ final readonly class ProcessWatchlistHandler
             }
 
             // The provider is chosen by the user, so its answer only triggers an order for this Watchlist
-            foreach ($watchlist->getDomains() as $domain) {
+            foreach ($domains as $domain) {
                 if (in_array($domain->getLdhName(), $checkedDomains)) {
                     $this->bus->dispatch(new OrderDomain($watchlist->getToken(), $domain->getLdhName(), $domain->getUpdatedAt(), true));
                 }

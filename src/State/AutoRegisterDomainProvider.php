@@ -109,6 +109,7 @@ readonly class AutoRegisterDomainProvider implements ProviderInterface
         }
 
         $updatedAt = null === $domain ? new \DateTimeImmutable('now') : $domain->getUpdatedAt();
+        $lastEventId = $domain?->getLastEventId();
 
         try {
             $domain = $this->RDAPService->registerDomain($idnDomain);
@@ -141,7 +142,7 @@ readonly class AutoRegisterDomainProvider implements ProviderInterface
 
         /** @var Watchlist $watchlist */
         foreach ($watchlists as $watchlist) {
-            $this->bus->dispatch(new DetectDomainChange($watchlist->getToken(), $domain->getLdhName(), $updatedAt));
+            $this->bus->dispatch(new DetectDomainChange($watchlist->getToken(), $domain->getLdhName(), $updatedAt, lastEventId: $lastEventId));
         }
 
         return $domain->setExpiresInDays($this->RDAPService->getExpiresInDays($domain));

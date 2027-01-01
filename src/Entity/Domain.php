@@ -250,6 +250,11 @@ class Domain
         return $this->events;
     }
 
+    public function getLastEventId(): int
+    {
+        return max([0, ...$this->events->map(fn (DomainEvent $e) => (int) $e->getId())->toArray()]);
+    }
+
     public function addEvent(DomainEvent $event): static
     {
         if (!$this->events->contains($event)) {

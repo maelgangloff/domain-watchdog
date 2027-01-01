@@ -18,17 +18,28 @@ class DomainEventRepository extends ServiceEntityRepository
         parent::__construct($registry, DomainEvent::class);
     }
 
-    public function findNewDomainEvents(Domain $domain, \DateTimeImmutable $updatedAt)
+    /**
+     * A registry may publish an event after the update that follows its date, so the events added since $lastEventId are also new.
+     *
+     * @return DomainEvent[]
+     */
+    public function findNewDomainEvents(Domain $domain, \DateTimeImmutable $updatedAt, ?int $lastEventId): array
     {
-        return $this->createQueryBuilder('de')
+        $qb = $this->createQueryBuilder('de')
             ->select()
             ->where('de.domain = :domain')
-            ->andWhere('de.date > :updatedAt')
+            ->andWhere('de.deleted = false')
+            ->andWhere(null === $lastEventId ? 'de.date > :updatedAt' : 'de.date > :updatedAt OR de.id > :lastEventId')
             ->andWhere('de.date < :now')
             ->setParameter('domain', $domain)
             ->setParameter('updatedAt', $updatedAt)
-            ->setParameter('now', new \DateTimeImmutable())
-            ->getQuery()->getResult();
+            ->setParameter('now', new \DateTimeImmutable());
+
+        if (null !== $lastEventId) {
+            $qb->setParameter('lastEventId', $lastEventId);
+        }
+
+        return $qb->getQuery()->getResult();
     }
 
     public function findLastDomainEventByEventAction(Domain $domain, EventAction $eventAction, bool $deleted): ?DomainEvent

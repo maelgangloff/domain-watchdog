@@ -102,7 +102,7 @@ class NamecheapProvider extends AbstractProvider
         ], $parameters);
 
         $response = $this->client->request('POST', ($this->kernel->isDebug() || $dryRun) ? self::SANDBOX_BASE_URL : self::BASE_URL, [
-            'query' => $actualParams,
+            'body' => $actualParams, // Not in the URL, which is logged: it contains the API key
         ]);
 
         $data = new \SimpleXMLElement($response->getContent());
