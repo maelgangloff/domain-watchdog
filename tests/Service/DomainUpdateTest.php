@@ -18,9 +18,13 @@ use App\Service\RDAPService;
 use Doctrine\ORM\EntityManagerInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\DependsExternal;
+use Symfony\Bundle\FrameworkBundle\Console\Application;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
+use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
+use Symfony\Component\Messenger\Exception\TransportException;
+use Symfony\Component\Messenger\Transport\TransportInterface;
 use Symfony\Component\Uid\UuidV4;
 use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Zenstruck\Foundry\Test\Factories;
@@ -186,5 +190,80 @@ final class DomainUpdateTest extends KernelTestCase
         $this->em()->flush();
 
         return $watchlist;
+    }
+
+    /**
+     * If the queue is not available, the deletion must be detected again at the next update.
+     */
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testDeletionIsRolledBackWhenMessagesCannotBeSent(): void
+    {
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient(new MockResponse('', ['http_code' => 404])));
+        $queue = $this->createStub(TransportInterface::class);
+        $queue->method('send')->willThrowException(new TransportException('The queue is not available'));
+        self::getContainer()->set('messenger.transport.async', $queue);
+
+        $domain = $this->createDomain();
+        $watchlist = $this->createWatchlist($domain, true);
+        $this->em()->refresh($domain);
+
+        try {
+            self::getContainer()->get(RDAPService::class)->registerDomain($domain->getLdhName());
+            $this->fail('The messages should not be sent');
+        } catch (TransportException) {
+        }
+
+        self::ensureKernelShutdown();
+        $this->assertFalse($this->em()->find(Domain::class, $domain->getLdhName())->getDeleted());
+        $this->assertSame(0, $this->countQueuedOrders($watchlist));
+    }
+
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testOrderIsSavedWithTheDeletion(): void
+    {
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient(new MockResponse('', ['http_code' => 404])));
+        $domain = $this->createDomain();
+        $watchlist = $this->createWatchlist($domain, true);
+        $this->em()->refresh($domain);
+
+        try {
+            self::getContainer()->get(RDAPService::class)->registerDomain($domain->getLdhName());
+            $this->fail('The domain name should not be found');
+        } catch (DomainNotFoundException) {
+        }
+
+        $this->assertSame(1, $this->countQueuedOrders($watchlist));
+    }
+
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testEventSentTwiceIsSavedOnce(): void
+    {
+        $event = ['eventAction' => 'registration', 'eventDate' => '2020-01-01T00:00:00Z'];
+        $response = fn () => new MockResponse(json_encode(['status' => ['active'], 'events' => [$event, $event]]));
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient([$response(), $response()]));
+        $ldhName = $this->createDomain()->getLdhName();
+
+        for ($i = 0; $i < 2; ++$i) {
+            self::getContainer()->get(RDAPService::class)->registerDomain($ldhName);
+            $this->em()->clear();
+            $this->assertCount(1, $this->em()->find(Domain::class, $ldhName)->getEvents());
+        }
+    }
+
+    #[DependsExternal(RDAPServiceTest::class, 'testUpdateRdapServers')]
+    public function testCommandNotifiesForNewDomain(): void
+    {
+        self::getContainer()->set(HttpClientInterface::class, new MockHttpClient(new MockResponse('{"status": ["active"]}')));
+        $tester = new CommandTester((new Application(self::$kernel))->find('app:register-domain'));
+
+        $this->assertSame(0, $tester->execute(['domain' => (new UuidV4())->toString().'.com', '--notif' => true]), $tester->getDisplay());
+    }
+
+    private function countQueuedOrders(Watchlist $watchlist): int
+    {
+        return (int) $this->em()->getConnection()->fetchOne(
+            "SELECT COUNT(*) FROM messenger_messages WHERE queue_name = 'order' AND body LIKE ?",
+            ['%'.$watchlist->getToken().'%']
+        );
     }
 }

@@ -25,7 +25,6 @@ use App\Exception\UnknownRdapServerException;
 use App\Message\DetectDomainChange;
 use App\Message\OrderDomain;
 use App\Repository\DomainEntityRepository;
-use App\Repository\DomainEventRepository;
 use App\Repository\DomainRepository;
 use App\Repository\EntityRepository;
 use App\Repository\IcannAccreditationRepository;
@@ -33,7 +32,6 @@ use App\Repository\NameserverEntityRepository;
 use App\Repository\NameserverRepository;
 use App\Repository\RdapServerRepository;
 use App\Repository\TldRepository;
-use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\OptimisticLockException;
@@ -78,7 +76,6 @@ class RDAPService
         private readonly HttpClientInterface $client,
         private readonly EntityRepository $entityRepository,
         private readonly DomainRepository $domainRepository,
-        private readonly DomainEventRepository $domainEventRepository,
         private readonly NameserverRepository $nameserverRepository,
         private readonly NameserverEntityRepository $nameserverEntityRepository,
         private readonly DomainEntityRepository $domainEntityRepository,
@@ -284,6 +281,7 @@ class RDAPService
 
     /**
      * The transition to deleted happens only once: every Watchlist tracking the domain name is told here, whoever asked for the update.
+     * If the messages cannot be sent, the transition is rolled back so that it happens again at the next update.
      */
     private function markAsDeleted(Domain $domain): void
     {
@@ -291,33 +289,35 @@ class RDAPService
             'ldhName' => $domain->getLdhName(),
         ]);
 
-        $alreadyDeleted = $domain->getDeleted();
-        $updatedAt = $domain->getUpdatedAt();
-        $domain->updateTimestamps();
+        $this->em->wrapInTransaction(function () use ($domain): void {
+            $alreadyDeleted = $domain->getDeleted();
+            $updatedAt = $domain->getUpdatedAt();
+            $domain->updateTimestamps();
 
-        if (!$alreadyDeleted) {
-            $this->em->persist((new DomainStatus())
-                ->setDomain($domain)
-                ->setCreatedAt($domain->getUpdatedAt())
-                ->setDate($domain->getUpdatedAt())
-                ->setAddStatus([])
-                ->setDeleteStatus($domain->getStatus()));
-        }
-
-        $domain->setDeleted(true);
-        $this->em->flush();
-
-        if ($alreadyDeleted) {
-            return;
-        }
-
-        /** @var Watchlist $watchlist */
-        foreach ((new Randomizer())->shuffleArray($domain->getWatchlists()->toArray()) as $watchlist) {
-            if ($watchlist->getConnector()) {
-                $this->bus->dispatch(new OrderDomain($watchlist->getToken(), $domain->getLdhName(), $updatedAt));
+            if (!$alreadyDeleted) {
+                $this->em->persist((new DomainStatus())
+                    ->setDomain($domain)
+                    ->setCreatedAt($domain->getUpdatedAt())
+                    ->setDate($domain->getUpdatedAt())
+                    ->setAddStatus([])
+                    ->setDeleteStatus($domain->getStatus()));
             }
-            $this->bus->dispatch(new DetectDomainChange($watchlist->getToken(), $domain->getLdhName(), $updatedAt, true));
-        }
+
+            $domain->setDeleted(true);
+            $this->em->flush();
+
+            if ($alreadyDeleted) {
+                return;
+            }
+
+            /** @var Watchlist $watchlist */
+            foreach ((new Randomizer())->shuffleArray($domain->getWatchlists()->toArray()) as $watchlist) {
+                if ($watchlist->getConnector()) {
+                    $this->bus->dispatch(new OrderDomain($watchlist->getToken(), $domain->getLdhName(), $updatedAt));
+                }
+                $this->bus->dispatch(new DetectDomainChange($watchlist->getToken(), $domain->getLdhName(), $updatedAt, true));
+            }
+        });
     }
 
     private function initNewDomain(string $idnDomain, Tld $tld): Domain
@@ -390,10 +390,14 @@ class RDAPService
                 // Dates are stored without time zone
                 $date = $sourceDate->setTimezone(new \DateTimeZone(date_default_timezone_get()));
 
+                // Searched in the collection, as a registry may send the same event twice. The written values are compared.
+                $find = fn (\DateTimeImmutable $d) => $domain->getEvents()->findFirst(
+                    fn (int $key, DomainEvent $e) => $e->getAction() === $eventAction
+                        && $e->getDate()->format('Y-m-d H:i:s') === $d->format('Y-m-d H:i:s')
+                );
+
                 // Events used to be stored without converting the time zone: those are corrected instead of being added again
-                $event = $this->domainEventRepository->findOneBy(['action' => $eventAction, 'date' => $date, 'domain' => $domain])
-                    ?? $this->domainEventRepository->findOneBy(['action' => $eventAction, 'date' => $sourceDate, 'domain' => $domain])
-                    ?? new DomainEvent();
+                $event = $find($date) ?? $find($sourceDate) ?? new DomainEvent();
 
                 $domain->addEvent($event
                     ->setAction($eventAction)
@@ -645,11 +649,7 @@ class RDAPService
         }
 
         $this->em->persist($entity);
-
-        try {
-            $this->em->flush();
-        } catch (UniqueConstraintViolationException) {
-        }
+        $this->em->flush();
 
         return $entity;
     }

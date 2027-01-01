@@ -2,6 +2,18 @@ framework:
     messenger:
         transports:
             # https://symfony.com/doc/current/messenger.html#transport-configuration
+
+            # First, so that an order never waits for the other messages.
+            # Stored in the database, so that an order is saved along with the deletion of the domain name.
+            order:
+                failure_transport: failed
+                dsn: 'doctrine://default?queue_name=order'
+                retry_strategy:
+                    # About 17 minutes: after that, a deleted domain name is only ordered again 7 days later
+                    max_retries: 10
+                    multiplier: 2
+                options:
+                    use_notify: false # Otherwise, the retries are only looked for every minute
             async:
                 # The RDAP transports have none: the updates that fail are scheduled again
                 failure_transport: failed
@@ -16,9 +28,7 @@ framework:
                 options:
                     consumer: '%env(MESSENGER_CONSUMER_NAME)%'
                 retry_strategy:
-                    delay: 1000
-                    multiplier: 2
-                    max_delay: 86400000
+                    max_retries: 0 # The next round, 5 minutes later, is the retry
 
             rdap_low:
                 dsn: '%env(MESSENGER_RDAP_LOW_TRANSPORT_DSN)%'
@@ -42,7 +52,7 @@ framework:
             Symfony\Component\Notifier\Message\ChatMessage: async
             Symfony\Component\Notifier\Message\SmsMessage: async
 
-            App\Message\OrderDomain: async
+            App\Message\OrderDomain: order
             App\Message\DetectDomainChange: async
             App\Message\ProcessAllWatchlist: async
             App\Message\ProcessWatchlist: async
