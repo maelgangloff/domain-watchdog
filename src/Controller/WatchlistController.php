@@ -6,6 +6,7 @@ use App\Entity\Domain;
 use App\Entity\DomainEvent;
 use App\Entity\DomainStatus;
 use App\Entity\Watchlist;
+use App\Repository\DomainRepository;
 use App\Repository\WatchlistRepository;
 use App\Service\CalendarService;
 use Eluceo\iCal\Domain\Entity\Calendar;
@@ -26,6 +27,7 @@ class WatchlistController extends AbstractController
 {
     public function __construct(
         private readonly WatchlistRepository $watchlistRepository,
+        private readonly DomainRepository $domainRepository,
         private readonly CalendarService $calendarService,
     ) {
     }
@@ -52,7 +54,7 @@ class WatchlistController extends AbstractController
         $calendar = new Calendar();
 
         /** @var Domain $domain */
-        foreach ($watchlist->getDomains()->getIterator() as $domain) {
+        foreach ($this->domainRepository->getWatchlistDomains($watchlist, withContacts: true) as $domain) {
             foreach ($this->calendarService->getDomainCalendarEvents($domain) as $event) {
                 $calendar->addEvent($event);
             }
@@ -96,7 +98,7 @@ class WatchlistController extends AbstractController
             ->setDateCreated($watchlist->getCreatedAt());
 
         /** @var Domain $domain */
-        foreach ($watchlist->getDomains()->getIterator() as $domain) {
+        foreach ($this->domainRepository->getWatchlistDomains($watchlist) as $domain) {
             foreach ($this->getRssEventEntries($request->getSchemeAndHttpHost(), $domain) as $entry) {
                 $feed->addEntry($entry);
             }
@@ -134,7 +136,7 @@ class WatchlistController extends AbstractController
             ->setDateCreated($watchlist->getCreatedAt());
 
         /** @var Domain $domain */
-        foreach ($watchlist->getDomains()->getIterator() as $domain) {
+        foreach ($this->domainRepository->getWatchlistDomains($watchlist) as $domain) {
             foreach ($this->getRssStatusEntries($request->getSchemeAndHttpHost(), $domain) as $entry) {
                 $feed->addEntry($entry);
             }

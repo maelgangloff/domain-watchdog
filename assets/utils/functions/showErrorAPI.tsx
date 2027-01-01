@@ -1,10 +1,15 @@
-import type {AxiosError, AxiosResponse} from 'axios'
+import type {AxiosError} from 'axios'
 import type {MessageInstance, MessageType} from 'antd/lib/message/interface'
 import {t} from 'ttag'
 
 export function showErrorAPI(e: AxiosError, messageApi: MessageInstance): MessageType | undefined {
-    const response = e.response as AxiosResponse
-    const data = response.data
+    const response = e.response
+    const data = response?.data
+
+    // No response at all, or the error page of a proxy
+    if (response === undefined || typeof data !== 'object' || data === null) {
+        return messageApi.error(t`Unable to contact the server, please reload the page.`)
+    }
 
     if ('message' in data) {
         return messageApi.error(data.message as string)

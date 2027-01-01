@@ -57,7 +57,7 @@ class RegisterDomainCommand extends Command
 
             $updatedAt = null === $domain ? new \DateTimeImmutable('now') : $domain->getUpdatedAt();
             $lastEventId = $domain?->getLastEventId();
-            $this->rdapService->registerDomain($ldhName);
+            $domain = $this->rdapService->registerDomain($ldhName);
 
             if ($notif) {
                 $randomizer = new Randomizer();

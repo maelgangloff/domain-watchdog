@@ -2,13 +2,18 @@
 
 namespace App\Tests\State;
 
+use ApiPlatform\Metadata\Patch;
 use ApiPlatform\Metadata\Post;
 use ApiPlatform\Metadata\Put;
 use ApiPlatform\State\ProcessorInterface;
+use App\Config\ConnectorProvider;
+use App\Entity\Connector;
+use App\Entity\Domain;
 use App\Entity\User;
 use App\Entity\Watchlist;
 use App\Service\ChatNotificationService;
 use App\State\WatchlistUpdateProcessor;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Bundle\SecurityBundle\Security;
@@ -37,7 +42,7 @@ final class WatchlistUpdateProcessorWebhookTest extends TestCase
         );
 
         try {
-            $processor->process((new Watchlist())->setWebhookDsn(['ntfy://169.254.169.254:80/topic?secureHttp=off']), new Post());
+            $processor->process((new Watchlist())->setEnabled(true)->setWebhookDsn(['ntfy://169.254.169.254:80/topic?secureHttp=off']), new Post());
             $this->fail('The webhook should have been rejected');
         } catch (BadRequestHttpException $exception) {
             $this->assertStringNotContainsString('169.254.169.254', $exception->getMessage());
@@ -72,5 +77,43 @@ final class WatchlistUpdateProcessorWebhookTest extends TestCase
 
         $this->expectException(AccessDeniedHttpException::class);
         $processor->process(new Watchlist(), new Post());
+    }
+
+    public static function disabledProvider(): array
+    {
+        return ['own connector' => [true], 'connector of someone else' => [false]];
+    }
+
+    #[DataProvider('disabledProvider')]
+    public function testWatchlistCanAlwaysBeDisabled(bool $ownConnector): void
+    {
+        $connector = (new Connector())->setProvider(ConnectorProvider::GANDI);
+        $user = (new User())->setEmail('user@example.com');
+        if ($ownConnector) {
+            $user->addConnector($connector);
+        }
+        $security = $this->createStub(Security::class);
+        $security->method('getUser')->willReturn($user);
+        $persistProcessor = $this->createMock(ProcessorInterface::class);
+        $persistProcessor->expects($this->exactly($ownConnector ? 1 : 0))->method('process');
+
+        $processor = new WatchlistUpdateProcessor(
+            $security,
+            new ParameterBag(['limited_features' => false]),
+            $persistProcessor,
+            new NullLogger(),
+            new ChatNotificationService(new MockHttpClient(), new NullLogger()),
+            new Container(), // The provider is not available
+        );
+        $watchlist = (new Watchlist())
+            ->setEnabled(false)
+            ->setWebhookDsn(['ntfy://169.254.169.254:80/topic?secureHttp=off'])
+            ->addDomain((new Domain())->setLdhName('example.com')->setDeleted(true))
+            ->setConnector($connector);
+
+        if (!$ownConnector) {
+            $this->expectException(AccessDeniedHttpException::class);
+        }
+        $processor->process($watchlist, new Patch(), ['token' => $watchlist->getToken()]);
     }
 }

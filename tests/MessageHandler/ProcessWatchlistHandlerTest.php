@@ -15,6 +15,7 @@ use App\Repository\DomainRepository;
 use App\Repository\WatchlistRepository;
 use App\Service\Provider\EppClientProvider;
 use App\Service\RDAPService;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Component\DependencyInjection\Container;
@@ -65,5 +66,35 @@ final class ProcessWatchlistHandlerTest extends TestCase
         $this->assertInstanceOf(OrderDomain::class, $messages[2]);
         $this->assertSame('free.com', $messages[2]->ldhName);
         $this->assertTrue($messages[2]->confirmedAvailable);
+    }
+
+    public static function noOrderProvider(): array
+    {
+        return ['no domain name' => [[], 0], 'provider not available' => [['example.com'], 1]];
+    }
+
+    /**
+     * A failure must not reach Messenger, it would be stored every 5 minutes.
+     */
+    #[DataProvider('noOrderProvider')]
+    public function testEppCheckFailureIsNotRetried(array $domains, int $checks): void
+    {
+        $watchlist = (new Watchlist())
+            ->setUser(new User())
+            ->setConnector((new Connector())->setProvider(ConnectorProvider::EPP));
+        $repository = $this->createStub(WatchlistRepository::class);
+        $repository->method('findOneBy')->willReturn($watchlist);
+        $domainRepository = $this->createStub(DomainRepository::class);
+        $domainRepository->method('getWatchlistDomains')->willReturn(array_map(fn (string $d) => (new Domain())->setLdhName($d), $domains));
+
+        $provider = $this->createMock(EppClientProvider::class);
+        $provider->expects($this->exactly($checks))->method('authenticate')->willThrowException(new \RuntimeException('Wrong password'));
+        $container = new Container();
+        $container->set(EppClientProvider::class, $provider);
+
+        $bus = new TraceableMessageBus(new MessageBus());
+        (new ProcessWatchlistHandler($this->createStub(RDAPService::class), $bus, $repository, $domainRepository, new NullLogger(), $container))(new ProcessWatchlist($watchlist->getToken()));
+
+        $this->assertSame([], $bus->getDispatchedMessages());
     }
 }

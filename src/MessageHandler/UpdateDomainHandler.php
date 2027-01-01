@@ -16,6 +16,7 @@ use App\Repository\DomainRepository;
 use App\Repository\WatchlistRepository;
 use App\Service\RDAPService;
 use Doctrine\ORM\OptimisticLockException;
+use Psr\Cache\CacheItemPoolInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Lock\Key;
 use Symfony\Component\Lock\LockFactory;
@@ -29,10 +30,15 @@ use Symfony\Contracts\HttpClient\Exception\ClientExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\DecodingExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\RedirectionExceptionInterface;
 use Symfony\Contracts\HttpClient\Exception\ServerExceptionInterface;
+use Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface;
 
 #[AsMessageHandler]
 final readonly class UpdateDomainHandler
 {
+    private const int MAX_CONSECUTIVE_TIMEOUTS = 3;
+    /** Less than the 5 minutes between two rounds, so that each round tries again */
+    private const int TIMEOUT_PAUSE_SECONDS = 240;
+
     public function __construct(
         private RDAPService $RDAPService,
         private MessageBusInterface $bus,
@@ -40,6 +46,7 @@ final readonly class UpdateDomainHandler
         private DomainRepository $domainRepository,
         private LoggerInterface $logger,
         private LockFactory $lockFactory,
+        private CacheItemPoolInterface $cache,
     ) {
     }
 
@@ -48,7 +55,7 @@ final readonly class UpdateDomainHandler
      * @throws DecodingExceptionInterface
      * @throws ClientExceptionInterface
      * @throws OptimisticLockException
-     * @throws \Symfony\Contracts\HttpClient\Exception\TransportExceptionInterface
+     * @throws TransportExceptionInterface
      * @throws ServerExceptionInterface
      * @throws ExceptionInterface
      * @throws \Exception
@@ -121,6 +128,18 @@ final readonly class UpdateDomainHandler
             return;
         }
 
+        // A registry that does not answer must not hold up the updates of all the other domain names
+        $timeoutsKey = 'rdap_timeouts.'.$domain->getTld()->getTld();
+        $timeouts = $this->cache->getItem($timeoutsKey)->get() ?? 0;
+
+        if ($timeouts >= self::MAX_CONSECUTIVE_TIMEOUTS) {
+            $this->logger->notice('The RDAP server does not answer: the update of this domain name is postponed', [
+                'ldhName' => $domain->getLdhName(),
+            ]);
+
+            return;
+        }
+
         $updatedAt = $domain->getUpdatedAt();
         $deleted = $domain->getDeleted();
         $lastEventId = $domain->getLastEventId();
@@ -141,12 +160,19 @@ final readonly class UpdateDomainHandler
              * We send messages that correspond to the sending of notifications that will not be processed here.
              */
             $this->RDAPService->registerDomain($message->ldhName);
+            $this->cache->deleteItem($timeoutsKey);
 
             /** @var Watchlist $wl */
             foreach ($domain->getWatchlists()->getIterator() as $wl) {
                 $this->bus->dispatch(new DetectDomainChange($wl->getToken(), $domain->getLdhName(), $updatedAt, lastEventId: $lastEventId));
             }
+        } catch (TransportExceptionInterface $exception) {
+            $this->cache->save($this->cache->getItem($timeoutsKey)->set($timeouts + 1)->expiresAfter(self::TIMEOUT_PAUSE_SECONDS));
+
+            throw $exception;
         } catch (DomainNotFoundException) {
+            $this->cache->deleteItem($timeoutsKey);
+
             /*
              * RDAPService tells every Watchlist when the domain name disappears from the WHOIS.
              * If it was already absent, a new purchase is attempted with the connector of this Watchlist.

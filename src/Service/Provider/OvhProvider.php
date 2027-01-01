@@ -17,6 +17,7 @@ use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Cache\InvalidArgumentException;
 use Symfony\Component\DependencyInjection\Attribute\Autoconfigure;
+use Symfony\Component\Messenger\Exception\UnrecoverableMessageHandlingException;
 use Symfony\Component\Serializer\Normalizer\DenormalizerInterface;
 use Symfony\Component\Serializer\Normalizer\NormalizerInterface;
 use Symfony\Component\Validator\Validator\ValidatorInterface;
@@ -64,6 +65,16 @@ class OvhProvider extends AbstractProvider
         parent::__construct($cacheItemPool, $serializer, $validator);
     }
 
+    protected function createClient(): Api
+    {
+        return new Api(
+            $this->authData->appKey,
+            $this->authData->appSecret,
+            $this->authData->apiEndpoint,
+            $this->authData->consumerKey,
+        );
+    }
+
     /**
      * Order a domain name with the OVH API.
      *
@@ -80,12 +91,7 @@ class OvhProvider extends AbstractProvider
         $ownerLegalAge = $this->authData->ownerLegalAge;
         $waiveRetractationPeriod = $this->authData->waiveRetractationPeriod;
 
-        $conn = new Api(
-            $this->authData->appKey,
-            $this->authData->appSecret,
-            $this->authData->apiEndpoint,
-            $this->authData->consumerKey,
-        );
+        $conn = $this->createClient();
 
         $cart = $conn->post('/order/cart', [
             'ovhSubsidiary' => $this->authData->ovhSubsidiary,
@@ -139,20 +145,23 @@ class OvhProvider extends AbstractProvider
         if ($dryRun) {
             return;
         }
-        $conn->post("/order/cart/{$cartId}/checkout", [
-            'autoPayWithPreferredPaymentMethod' => true,
-            'waiveRetractationPeriod' => $waiveRetractationPeriod,
-        ]);
+
+        try {
+            $conn->post("/order/cart/{$cartId}/checkout", [
+                'autoPayWithPreferredPaymentMethod' => true,
+                'waiveRetractationPeriod' => $waiveRetractationPeriod,
+            ]);
+        } catch (ClientException $exception) {
+            throw $exception; // Refused by OVH: nothing was paid
+        } catch (\Throwable $exception) {
+            // The order may have been paid: a retry would create another one
+            throw new UnrecoverableMessageHandlingException('The answer of OVH to the payment was lost: the order may have been paid', 0, $exception);
+        }
     }
 
     protected function assertAuthentication(): void
     {
-        $conn = new Api(
-            $this->authData->appKey,
-            $this->authData->appSecret,
-            $this->authData->apiEndpoint,
-            $this->authData->consumerKey,
-        );
+        $conn = $this->createClient();
 
         try {
             $res = $conn->get('/auth/currentCredential');
@@ -193,12 +202,7 @@ class OvhProvider extends AbstractProvider
      */
     protected function getSupportedTldList(): array
     {
-        $conn = new Api(
-            $this->authData->appKey,
-            $this->authData->appSecret,
-            $this->authData->apiEndpoint,
-            $this->authData->consumerKey,
-        );
+        $conn = $this->createClient();
 
         return $conn->get('/domain/extensions', [
             'ovhSubsidiary' => $this->authData->ovhSubsidiary,

@@ -15,6 +15,8 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\RouterInterface;
+use SymfonyCasts\Bundle\VerifyEmail\Exception\ExpiredSignatureException;
+use SymfonyCasts\Bundle\VerifyEmail\Exception\VerifyEmailExceptionInterface;
 
 class HomeController extends AbstractController
 {
@@ -68,7 +70,20 @@ class HomeController extends AbstractController
             return $this->redirectToRoute('index');
         }
 
-        $this->emailVerifier->handleEmailConfirmation($request, $user);
+        try {
+            $this->emailVerifier->handleEmailConfirmation($request, $user);
+        } catch (ExpiredSignatureException) {
+            // The signature has been checked: this link was sent to the owner of the address
+            if (null !== $user->getVerifiedAt()) {
+                return $this->redirectToRoute('index');
+            }
+
+            $this->emailVerifier->sendEmailConfirmation($user);
+
+            return new Response('This link has expired. A new one has been sent to your email address.', Response::HTTP_GONE);
+        } catch (VerifyEmailExceptionInterface) {
+            return new Response('This link is not valid.', Response::HTTP_BAD_REQUEST);
+        }
 
         $this->logger->info('User has validated his email address', [
             'username' => $user->getUserIdentifier(),
