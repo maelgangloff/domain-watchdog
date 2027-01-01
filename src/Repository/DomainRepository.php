@@ -53,9 +53,9 @@ class DomainRepository extends ServiceEntityRepository
     /**
      * @return Domain[] with everything needed to decide whether they must be updated
      */
-    public function getWatchlistDomains(Watchlist $watchlist): array
+    public function getWatchlistDomains(Watchlist $watchlist, bool $withContacts = false): array
     {
-        return $this->findTrackedDomains('w = :value', $watchlist, ['events', 'domainStatuses']);
+        return $this->findTrackedDomains('w = :value', $watchlist, ['events', 'domainStatuses', ...($withContacts ? ['domainEntities'] : [])]);
     }
 
     private function findTrackedDomains(string $condition, User|Watchlist $value, array $collections): array
@@ -64,14 +64,18 @@ class DomainRepository extends ServiceEntityRepository
 
         // One query per collection: joining all of them at once would multiply the rows
         foreach ($collections as $collection) {
-            $domains = $this->createQueryBuilder('d')
+            $qb = $this->createQueryBuilder('d')
                 ->addSelect('c')
                 ->join('d.watchlists', 'w')
                 ->leftJoin('d.'.$collection, 'c')
                 ->where($condition)
-                ->setParameter('value', $value)
-                ->getQuery()
-                ->getResult();
+                ->setParameter('value', $value);
+
+            if ('domainEntities' === $collection) {
+                $qb->addSelect('e')->leftJoin('c.entity', 'e');
+            }
+
+            $domains = $qb->getQuery()->getResult();
         }
 
         return $domains;
