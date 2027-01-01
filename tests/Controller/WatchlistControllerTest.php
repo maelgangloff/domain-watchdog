@@ -4,6 +4,7 @@ namespace App\Tests\Controller;
 
 use ApiPlatform\Symfony\Bundle\Test\ApiTestCase;
 use App\Entity\Watchlist;
+use App\Factory\UserFactory;
 use App\Tests\AuthenticatedUserTrait;
 use App\Tests\Service\RDAPServiceTest;
 use App\Tests\State\WatchlistUpdateProcessorTest;
@@ -84,5 +85,20 @@ final class WatchlistControllerTest extends ApiTestCase
 
         $data = $client->request('GET', '/api/tld?type=root')->toArray();
         $this->assertSame('/api/tld/%2E', $data['hydra:member'][0]['@id']);
+    }
+
+    public function testUnknownWebhookSchemeIsABadRequest(): void
+    {
+        $client = self::createClientWithCredentials(self::getToken(UserFactory::createOne()));
+        $response = $client->request('POST', '/api/watchlists', ['json' => [
+            'domains' => [],
+            'trackedEvents' => ['last changed'],
+            'trackedEppStatus' => [],
+            'dsn' => ['foo://bar'],
+            'enabled' => true,
+        ]]);
+
+        $this->assertResponseStatusCodeSame(400);
+        $this->assertStringContainsString('(foo) is not supported', $response->toArray(false)['detail']);
     }
 }

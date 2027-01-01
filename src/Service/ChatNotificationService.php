@@ -98,7 +98,7 @@ readonly class ChatNotificationService
         $webhookScheme = WebhookScheme::tryFrom($scheme);
 
         if (null === $webhookScheme) {
-            throw new UnsupportedDsnSchemeException($scheme);
+            throw UnsupportedDsnSchemeException::fromScheme($scheme);
         }
 
         $transportFactoryClass = $webhookScheme->getChatTransportFactory();

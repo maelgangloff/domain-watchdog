@@ -50,7 +50,7 @@ api_platform:
         App\Exception\MalformedDomainException: 400
         App\Exception\TldNotSupportedException: 400
         App\Exception\UnknownRdapServerException: 400
-        App\Exception\UnsupportedDsnScheme: 400
+        App\Exception\UnsupportedDsnSchemeException: 400
         App\Exception\RdapServerException: 400
 
         # Provider exception
