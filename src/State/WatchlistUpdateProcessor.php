@@ -4,6 +4,7 @@ namespace App\State;
 
 use ApiPlatform\Metadata\Operation;
 use ApiPlatform\State\ProcessorInterface;
+use App\Entity\Connector;
 use App\Entity\Domain;
 use App\Entity\User;
 use App\Entity\Watchlist;
@@ -98,6 +99,33 @@ readonly class WatchlistUpdateProcessor implements ProcessorInterface
             }
         }
 
+        $connector = $data->getConnector();
+
+        if ($connector && !$user->getConnectors()->contains($connector)) {
+            $this->logger->notice('Connector does not belong to the user', [
+                'username' => $user->getUserIdentifier(),
+                'connector' => $connector->getId(),
+            ]);
+
+            throw new AccessDeniedHttpException('You cannot create a Watchlist with a connector that does not belong to you');
+        }
+
+        // A disabled Watchlist neither notifies nor orders. It must always be possible to disable it, even if a webhook or the connector no longer works.
+        if ($data->isEnabled()) {
+            $this->checkWebhooks($data, $user);
+
+            if ($connector) {
+                $this->checkConnector($data, $connector, $user);
+            }
+        }
+
+        $this->persistProcessor->process($data, $operation, $uriVariables, $context);
+
+        return $data;
+    }
+
+    private function checkWebhooks(Watchlist $data, User $user): void
+    {
         try {
             $this->chatNotificationService->sendChatNotification($data, new TestChatNotification());
         } catch (NotifierExceptionInterface|HttpClientExceptionInterface $exception) {
@@ -110,46 +138,38 @@ readonly class WatchlistUpdateProcessor implements ProcessorInterface
             // Do not expose the cause, it would give information about the network of the server
             throw new BadRequestHttpException('The test notification could not be sent, please check the webhooks of this Watchlist');
         }
+    }
 
-        if ($connector = $data->getConnector()) {
-            if (!$user->getConnectors()->contains($connector)) {
-                $this->logger->notice('Connector does not belong to the user', [
-                    'username' => $user->getUserIdentifier(),
-                    'connector' => $connector->getId(),
-                ]);
+    /**
+     * @throws ExceptionInterface
+     * @throws \Exception
+     */
+    private function checkConnector(Watchlist $data, Connector $connector, User $user): void
+    {
+        /** @var Domain $domain */
+        foreach ($data->getDomains()->getIterator() as $domain) {
+            if ($domain->getDeleted()) {
+                $ldhName = $domain->getLdhName();
 
-                throw new AccessDeniedHttpException('You cannot create a Watchlist with a connector that does not belong to you');
-            }
-
-            /** @var Domain $domain */
-            foreach ($data->getDomains()->getIterator() as $domain) {
-                if ($domain->getDeleted()) {
-                    $ldhName = $domain->getLdhName();
-
-                    throw new BadRequestHttpException("To add a connector, no domain in this Watchlist must have already expired ($ldhName)");
-                }
-            }
-
-            $connectorProviderClass = $connector->getProvider()->getConnectorProvider();
-            /** @var AbstractProvider $connectorProvider */
-            $connectorProvider = $this->locator->get($connectorProviderClass);
-
-            $connectorProvider->authenticate($connector->getAuthData());
-            $supported = $connectorProvider->isSupported(...$data->getDomains()->toArray());
-
-            if (!$supported) {
-                $this->logger->debug('Connector does not support all TLDs in this Watchlist', [
-                    'username' => $user->getUserIdentifier(),
-                    'connector' => $connector->getId(),
-                    'provider' => $connector->getProvider()->value,
-                ]);
-
-                throw new BadRequestHttpException('This connector does not support all TLDs in this Watchlist');
+                throw new BadRequestHttpException("To add a connector, no domain in this Watchlist must have already expired ($ldhName)");
             }
         }
 
-        $this->persistProcessor->process($data, $operation, $uriVariables, $context);
+        $connectorProviderClass = $connector->getProvider()->getConnectorProvider();
+        /** @var AbstractProvider $connectorProvider */
+        $connectorProvider = $this->locator->get($connectorProviderClass);
 
-        return $data;
+        $connectorProvider->authenticate($connector->getAuthData());
+        $supported = $connectorProvider->isSupported(...$data->getDomains()->toArray());
+
+        if (!$supported) {
+            $this->logger->debug('Connector does not support all TLDs in this Watchlist', [
+                'username' => $user->getUserIdentifier(),
+                'connector' => $connector->getId(),
+                'provider' => $connector->getProvider()->value,
+            ]);
+
+            throw new BadRequestHttpException('This connector does not support all TLDs in this Watchlist');
+        }
     }
 }
