@@ -11,6 +11,7 @@ use App\Message\OrderDomain;
 use App\Message\ProcessWatchlist;
 use App\Message\UpdateDomain;
 use App\MessageHandler\ProcessWatchlistHandler;
+use App\Repository\DomainRepository;
 use App\Repository\WatchlistRepository;
 use App\Service\Provider\EppClientProvider;
 use App\Service\RDAPService;
@@ -32,6 +33,8 @@ final class ProcessWatchlistHandlerTest extends TestCase
 
         $repository = $this->createStub(WatchlistRepository::class);
         $repository->method('findOneBy')->willReturn($watchlist);
+        $domainRepository = $this->createStub(DomainRepository::class);
+        $domainRepository->method('getWatchlistDomains')->willReturn($watchlist->getDomains()->toArray());
         $rdapService = $this->createStub(RDAPService::class);
         $rdapService->method('isToBeUpdated')->willReturn(true);
 
@@ -53,7 +56,7 @@ final class ProcessWatchlistHandlerTest extends TestCase
         $container->set(EppClientProvider::class, $provider);
 
         $bus = new TraceableMessageBus(new MessageBus());
-        (new ProcessWatchlistHandler($rdapService, $bus, $repository, new NullLogger(), $container))(new ProcessWatchlist($watchlist->getToken()));
+        (new ProcessWatchlistHandler($rdapService, $bus, $repository, $domainRepository, new NullLogger(), $container))(new ProcessWatchlist($watchlist->getToken()));
 
         $this->assertSame(['authenticate', 'checkDomains'], $calls);
         $messages = array_column($bus->getDispatchedMessages(), 'message');
