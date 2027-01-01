@@ -1,10 +1,10 @@
 framework:
     messenger:
-        failure_transport: failed
-
         transports:
             # https://symfony.com/doc/current/messenger.html#transport-configuration
             async:
+                # The RDAP transports have none: the updates that fail are scheduled again
+                failure_transport: failed
                 dsn: '%env(MESSENGER_ASYNC_TRANSPORT_DSN)%'
                 retry_strategy:
                     max_retries: 3
