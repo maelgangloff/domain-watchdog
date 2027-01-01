@@ -8,7 +8,6 @@ use App\Entity\User;
 use App\Security\EmailVerifier;
 use Doctrine\ORM\EntityManagerInterface;
 use Psr\Log\LoggerInterface;
-use Symfony\Bridge\Twig\Mime\TemplatedEmail;
 use Symfony\Component\DependencyInjection\ParameterBag\ParameterBagInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,7 +15,6 @@ use Symfony\Component\HttpKernel\Exception\BadRequestHttpException;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
 use Symfony\Component\HttpKernel\KernelInterface;
-use Symfony\Component\Mime\Address;
 use Symfony\Component\PasswordHasher\Hasher\UserPasswordHasherInterface;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\Serializer\SerializerInterface;
@@ -29,8 +27,6 @@ readonly class RegisterUserProcessor implements ProcessorInterface
         private LoggerInterface $logger,
         private EntityManagerInterface $em,
         private EmailVerifier $emailVerifier,
-        private string $mailerSenderEmail,
-        private string $mailerSenderName,
         private RateLimiterFactory $userRegisterLimiter,
         private SerializerInterface $serializer,
         private ValidatorInterface $validator,
@@ -79,24 +75,9 @@ readonly class RegisterUserProcessor implements ProcessorInterface
             $this->em->persist($user);
             $this->em->flush();
 
-            if (null !== $user->getVerifiedAt()) {
-                return;
+            if (null === $user->getVerifiedAt()) {
+                $this->emailVerifier->sendEmailConfirmation($user);
             }
-
-            $email = $this->emailVerifier->sendEmailConfirmation('app_verify_email', $user,
-                (new TemplatedEmail())
-                    ->from(new Address($this->mailerSenderEmail, $this->mailerSenderName))
-                    ->to($user->getEmail())
-                    ->locale('en')
-                    ->subject('Please Confirm your Email')
-                    ->htmlTemplate('emails/success/confirmation_email.html.twig')
-            );
-
-            $signedUrl = (string) $email->getContext()['signedUrl'];
-            $this->logger->notice('The validation link for this user is generated', [
-                'username' => $user->getUserIdentifier(),
-                'signedUrl' => $signedUrl,
-            ]);
         });
 
         $this->logger->info('New user has registered', [
