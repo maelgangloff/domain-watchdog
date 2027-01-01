@@ -15,6 +15,7 @@ use App\Notifier\DomainDeletedNotification;
 use App\Notifier\DomainStatusUpdateNotification;
 use App\Notifier\DomainUpdateNotification;
 use App\Repository\DomainEventRepository;
+use App\Repository\DomainPurchaseSuccessRepository;
 use App\Repository\DomainRepository;
 use App\Repository\DomainStatusRepository;
 use App\Repository\WatchlistRepository;
@@ -50,6 +51,7 @@ final readonly class DetectDomainChangeHandler
         private InfluxdbService $influxdbService,
         private DomainEventRepository $domainEventRepository,
         private DomainStatusRepository $domainStatusRepository,
+        private DomainPurchaseSuccessRepository $domainPurchaseSuccessRepository,
         private EntityManagerInterface $entityManager,
     ) {
         $this->sender = new Address($mailerSenderEmail, $mailerSenderName);
@@ -87,11 +89,11 @@ final readonly class DetectDomainChangeHandler
         }
 
         /*
-         * For each new event whose date is after the domain name update date (before the current domain name update)
+         * For each event that occurred since the previous update of the domain name, or that was added by the current one
          */
 
         /** @var DomainEvent[] $newEvents */
-        $newEvents = $this->domainEventRepository->findNewDomainEvents($domain, $message->updatedAt);
+        $newEvents = $this->domainEventRepository->findNewDomainEvents($domain, $message->updatedAt, $message->lastEventId);
 
         foreach ($newEvents as $event) {
             if (!in_array($event->getAction(), $watchlist->getTrackedEvents())) {
@@ -106,27 +108,7 @@ final readonly class DetectDomainChangeHandler
                 'username' => $watchlist->getUser()->getUserIdentifier(),
             ]);
 
-            $this->mailer->send($notification->asEmailMessage($recipient)->getMessage());
-
-            if ($this->influxdbEnabled) {
-                $this->influxdbService->addDomainNotificationPoint($domain, 'email', true);
-            }
-
-            $webhookDsn = $watchlist->getWebhookDsn();
-            if (null !== $webhookDsn && 0 !== count($webhookDsn)) {
-                $this->logger->info('New action has been detected on this domain name : a notification is sent to user', [
-                    'event' => $event->getAction(),
-                    'ldhName' => $message->ldhName,
-                    'username' => $watchlist->getUser()->getUserIdentifier(),
-                ]);
-
-                $sent = $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
-                if ($this->influxdbEnabled) {
-                    $this->influxdbService->addDomainNotificationPoint($domain, 'chat', $sent);
-                }
-            }
-
-            $this->statService->incrementStat('stats.alert.sent');
+            $this->notify($watchlist, $domain, $notification);
         }
 
         /** @var DomainStatus $domainStatus */
@@ -146,30 +128,7 @@ final readonly class DetectDomainChangeHandler
                 'username' => $watchlist->getUser()->getUserIdentifier(),
             ]);
 
-            $this->mailer->send($notification->asEmailMessage($recipient)->getMessage());
-
-            if ($this->influxdbEnabled) {
-                $this->influxdbService->addDomainNotificationPoint($domain, 'email', true);
-            }
-
-            $webhookDsn = $watchlist->getWebhookDsn();
-            if (null !== $webhookDsn && 0 !== count($webhookDsn)) {
-                $this->logger->info('New domain status has been detected on this domain name : a notification is sent to user', [
-                    'addStatus' => $domainStatus->getAddStatus(),
-                    'deleteStatus' => $domainStatus->getDeleteStatus(),
-                    'status' => $domain->getStatus(),
-                    'ldhName' => $message->ldhName,
-                    'username' => $watchlist->getUser()->getUserIdentifier(),
-                ]);
-
-                $sent = $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
-
-                if ($this->influxdbEnabled) {
-                    $this->influxdbService->addDomainNotificationPoint($domain, 'chat', $sent);
-                }
-            }
-
-            $this->statService->incrementStat('stats.alert.sent');
+            $this->notify($watchlist, $domain, $notification);
         }
 
         if ($watchlist->getConnector()) {
@@ -177,10 +136,38 @@ final readonly class DetectDomainChangeHandler
         }
     }
 
+    /**
+     * @throws TransportExceptionInterface
+     */
+    private function notify(Watchlist $watchlist, Domain $domain, DomainUpdateNotification|DomainStatusUpdateNotification $notification): void
+    {
+        $recipient = new Recipient($watchlist->getUser()->getEmail());
+        $this->mailer->send($notification->asEmailMessage($recipient)->getMessage());
+
+        if ($this->influxdbEnabled) {
+            $this->influxdbService->addDomainNotificationPoint($domain, 'email', true);
+        }
+
+        if (!empty($watchlist->getWebhookDsn())) {
+            $sent = $this->chatNotificationService->trySendChatNotification($watchlist, $notification);
+
+            if ($this->influxdbEnabled) {
+                $this->influxdbService->addDomainNotificationPoint($domain, 'chat', $sent);
+            }
+        }
+
+        $this->statService->incrementStat('stats.alert.sent');
+    }
+
     private function updateDomainPurchaseFailure(Domain $domain, Connector $connector, DetectDomainChange $message): void
     {
         $registrationEvent = $this->domainEventRepository->findLastDomainEventByEventAction($domain, EventAction::Registration, false);
         if (!$registrationEvent || $registrationEvent->getDate() <= $message->updatedAt) {
+            return;
+        }
+
+        // The registration may be the result of our own purchase. The clock of the registry may differ from ours.
+        if ($this->domainPurchaseSuccessRepository->hasPurchaseSince($domain, $connector, $registrationEvent->getDate()->modify('-1 day'))) {
             return;
         }
 

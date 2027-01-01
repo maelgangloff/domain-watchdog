@@ -386,19 +386,18 @@ class RDAPService
                 }
                 $eventAction = strtolower($rdapEvent['eventAction']);
 
-                $event = $this->domainEventRepository->findOneBy([
-                    'action' => $eventAction,
-                    'date' => new \DateTimeImmutable($rdapEvent['eventDate']),
-                    'domain' => $domain,
-                ]);
+                $sourceDate = new \DateTimeImmutable($rdapEvent['eventDate']);
+                // Dates are stored without time zone
+                $date = $sourceDate->setTimezone(new \DateTimeZone(date_default_timezone_get()));
 
-                if (null === $event) {
-                    $event = new DomainEvent();
-                }
+                // Events used to be stored without converting the time zone: those are corrected instead of being added again
+                $event = $this->domainEventRepository->findOneBy(['action' => $eventAction, 'date' => $date, 'domain' => $domain])
+                    ?? $this->domainEventRepository->findOneBy(['action' => $eventAction, 'date' => $sourceDate, 'domain' => $domain])
+                    ?? new DomainEvent();
 
                 $domain->addEvent($event
                     ->setAction($eventAction)
-                    ->setDate(new \DateTimeImmutable($rdapEvent['eventDate']))
+                    ->setDate($date)
                     ->setDeleted(false));
 
                 $this->em->persist($domain);

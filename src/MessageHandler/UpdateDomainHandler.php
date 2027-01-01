@@ -123,6 +123,7 @@ final readonly class UpdateDomainHandler
 
         $updatedAt = $domain->getUpdatedAt();
         $deleted = $domain->getDeleted();
+        $lastEventId = $domain->getLastEventId();
 
         $lock = $this->createDomainLock($message->ldhName);
 
@@ -143,7 +144,7 @@ final readonly class UpdateDomainHandler
 
             /** @var Watchlist $wl */
             foreach ($domain->getWatchlists()->getIterator() as $wl) {
-                $this->bus->dispatch(new DetectDomainChange($wl->getToken(), $domain->getLdhName(), $updatedAt));
+                $this->bus->dispatch(new DetectDomainChange($wl->getToken(), $domain->getLdhName(), $updatedAt, lastEventId: $lastEventId));
             }
         } catch (DomainNotFoundException) {
             /*

@@ -56,6 +56,7 @@ class RegisterDomainCommand extends Command
             }
 
             $updatedAt = null === $domain ? new \DateTimeImmutable('now') : $domain->getUpdatedAt();
+            $lastEventId = $domain?->getLastEventId();
             $this->rdapService->registerDomain($ldhName);
 
             if ($notif) {
@@ -64,7 +65,7 @@ class RegisterDomainCommand extends Command
 
                 /** @var Watchlist $watchlist */
                 foreach ($watchlists as $watchlist) {
-                    $this->bus->dispatch(new DetectDomainChange($watchlist->getToken(), $domain->getLdhName(), $updatedAt));
+                    $this->bus->dispatch(new DetectDomainChange($watchlist->getToken(), $domain->getLdhName(), $updatedAt, lastEventId: $lastEventId));
                 }
             }
         } catch (\Throwable $e) {
